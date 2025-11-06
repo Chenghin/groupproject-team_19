@@ -1,0 +1,40 @@
+# Node
+node_modules/
+npm-debug.log*
+yarn-error.log*
+pnpm-lock.yaml
+package-lock.json
+
+# Next.js
+.next/
+out/
+.next/cache
+
+# Build outputs
+dist/
+build/
+
+# Runtime / env
+.env
+.env.local
+.env.*.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE/editor
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+
+# Database / uploads
+/backend/data/
+backend/uploads/
+frontend/.vercel/
+
+# Remote repo (target for push):
+# https://github.com/COMP5241-2526Sem1/groupproject-team_19.git

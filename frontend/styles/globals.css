@@ -1,0 +1,487 @@
+/* frontend/styles/globals.css
+   Complete unified stylesheet for HK Class demo
+   - Theme tokens
+   - Topbar / navbar
+   - App grid (2-column main + right control column)
+   - Left/Right side cards and stage
+   - Options / tiles / dashboard styles
+*/
+
+/* Tailwind directives (if using Tailwind setup) — safe to keep */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* -------------------------
+   Theme tokens & base
+   ------------------------- */
+:root{
+  --bg:#eef3f6;
+  --panel:#ffffff;
+  --muted:#6b7280;
+  --text:#0b1220;
+  --border:#e6ebef;
+  --primary:#0f1724;
+  --accent:#0b63a5;
+  --stage-bg: linear-gradient(180deg,#f8fafc,#ffffff);
+  --card-radius:16px;
+  --gap:18px;
+}
+
+html,body,#__next{height:100%;}
+body{
+  margin:0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+  -webkit-font-smoothing:antialiased;
+  -moz-osx-font-smoothing:grayscale;
+  font-size:15px;
+  line-height:1.45;
+}
+
+/* -------------------------
+   Topbar / Navbar
+   ------------------------- */
+.topbar {
+  height:64px;
+  display:flex; align-items:center; gap:14px;
+  padding:0 28px;
+  background: linear-gradient(180deg,#ffffff,#fbfdff);
+  border-bottom:1px solid var(--border);
+  position:sticky; top:0; z-index:90;
+}
+.topbar .small { color:var(--muted); font-size:14px; }
+
+/* -------------------------
+   App grid - MAIN layout
+   - changed to 2 columns: main + right control column
+   ------------------------- */
+.app {
+  display: grid;
+  grid-template-columns: 1fr 320px; /* 主内容 + 右侧控制列 */
+  gap: 24px;
+  padding: 28px;
+  max-width: 1360px;
+  margin: 0 auto;
+  align-items: start;
+}
+
+/* Left-side (quick actions) will actually be placed into right column */
+.left-side {
+  grid-column: 2 / 3;
+  grid-row: 1 / 2;
+  width:100%;
+  box-sizing: border-box;
+  position: sticky;
+  top: 90px;
+  align-self: start;
+  display:flex; flex-direction:column; gap:12px;
+}
+.side-card {
+  background:var(--panel);
+  border-radius:12px;
+  padding:12px;
+  border:1px solid var(--border);
+  box-shadow: 0 10px 30px rgba(11,35,55,0.03);
+}
+
+/* Right column summary & leaderboard */
+.right-card {
+  grid-column: 2 / 3;
+  grid-row: 2 / 3;
+  align-self: start;
+  display:flex; flex-direction:column; gap:12px;
+  position: relative;
+}
+
+/* Stage wrap (main content) */
+.stage-wrap {
+  grid-column: 1 / 2;
+  display:flex;
+  flex-direction:column;
+  gap:18px;
+}
+
+/* -------------------------
+   Stage / main card styles
+   ------------------------- */
+.stage-card {
+  background: var(--stage-bg);
+  border-radius:var(--card-radius);
+  padding:20px;
+  border:1px solid var(--border);
+  box-shadow: 0 16px 40px rgba(11,35,55,0.06);
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+}
+.stage-header {
+  display:flex; justify-content:space-between; align-items:flex-start; gap:12px;
+}
+.stage-title { font-weight:900; font-size:22px; letter-spacing:0.2px; }
+.stage-sub { color:var(--muted); font-size:13px; margin-top:6px; }
+
+/* Options area (3 big option cards) */
+.options {
+  display:flex; gap:16px; align-items:stretch;
+}
+.option {
+  flex:1 1 0;
+  min-height:132px;
+  border-radius:14px;
+  background: linear-gradient(180deg,#fff,#fbfdff);
+  border:1px solid rgba(10,15,20,0.04);
+  display:flex; flex-direction:column; justify-content:center; align-items:center;
+  padding:18px;
+  font-weight:800; cursor:pointer;
+  transition: transform .14s cubic-bezier(.2,.8,.2,1), box-shadow .14s;
+  text-align:center;
+  position:relative;
+}
+.option::after {
+  content:"";
+  position:absolute; left:0; right:0; top:0; height:30%;
+  border-top-left-radius:14px; border-top-right-radius:14px;
+  background: linear-gradient(180deg, rgba(255,255,255,0.25), rgba(255,255,255,0));
+  pointer-events:none;
+}
+.option:hover { transform: translateY(-6px); box-shadow:0 24px 60px rgba(11,35,55,0.08); }
+.option.active {
+  background: linear-gradient(180deg,#0d1721,#0b141b);
+  color:#fff;
+  box-shadow: 0 30px 80px rgba(3,10,18,0.5), inset 0 -6px 30px rgba(0,0,0,0.08);
+}
+.option .label { font-size:18px; margin-bottom:8px; }
+.option .count { color:var(--muted); font-weight:700; }
+
+/* Stage footer & progress ring */
+.stage-footer {
+  display:flex; justify-content:space-between; align-items:center; gap:12px;
+}
+.ring-wrap { display:flex; align-items:center; gap:10px; }
+.ring { width:88px; height:88px; }
+.ring .bg { stroke:#e6eef8; stroke-width:12; fill:none; }
+.ring .fg { stroke:#1976d2; stroke-width:12; stroke-linecap:round; fill:none; transform:rotate(-90deg); transform-origin:50% 50%; transition: stroke-dashoffset .5s ease; }
+.timer { font-weight:900; font-size:18px; color:var(--primary); }
+
+/* -------------------------
+   Tiles (Create Poll / AI / Reports)
+   - use grid to force 3 columns fill
+   ------------------------- */
+.tile-row {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 18px !important;
+  margin-top: 12px !important;
+  align-items: stretch;
+}
+.tile {
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: space-between !important;
+  padding: 18px !important;
+  border-radius: 12px !important;
+  background: var(--panel) !important;
+  border: 1px solid var(--border) !important;
+  box-shadow: 0 10px 28px rgba(11,35,55,0.03) !important;
+  min-height: 160px !important;
+  transition: transform .12s, box-shadow .12s;
+}
+.tile:hover {
+  transform: translateY(-6px);
+  box-shadow: 0 22px 60px rgba(11,35,55,0.07);
+}
+.tile .tile-body { margin-bottom:12px; flex: 1 1 auto; }
+.tile .tile-actions { display:flex; gap:10px; align-items:center; }
+
+/* If you previously used tile-large, neutralize it (equal widths now) */
+.tile-large {
+  grid-column: auto !important;
+  flex: unset !important;
+  min-width: 0 !important;
+}
+
+/* tile visuals */
+.btn {
+  display:inline-flex; align-items:center; justify-content:center;
+  border-radius:12px; padding:10px 14px; cursor:pointer; border:1px solid var(--border);
+  background:transparent; color:var(--text); font-weight:800; text-decoration:none;
+}
+.btn.primary { background:var(--primary); color:#fff; border-color:transparent; box-shadow: 0 12px 36px rgba(11,35,55,0.08); }
+
+/* -------------------------
+   Dashboard / Course card styles (optional page)
+   ------------------------- */
+.hero {
+  border-radius: 12px;
+  background: linear-gradient(90deg,#2756f1,#5b2bf5);
+  color: #fff;
+  padding: 22px;
+  box-shadow: 0 18px 48px rgba(39,86,241,0.12);
+}
+.hero-inner { display:flex; justify-content:space-between; align-items:center; gap:12px; max-width:1200px; margin:0 auto;}
+.hero-welcome { font-size:20px; font-weight:700; }
+.hero-sub { opacity:0.95; margin-top:6px; color:rgba(255,255,255,0.9); font-size:14px;}
+.hero-actions { display:flex; align-items:center; gap:10px; }
+
+.stats-row { display:flex; gap:14px; margin-top:18px; }
+.stat-card {
+  flex:1;
+  background:#fff;
+  border-radius:10px;
+  padding:14px;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  border:1px solid var(--border);
+  box-shadow: 0 8px 28px rgba(11,35,55,0.03);
+}
+.stat-title { color:var(--muted); font-size:13px; }
+.stat-value { font-weight:800; font-size:20px; margin-top:6px; }
+
+.courses-grid {
+  display:grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap:16px;
+  margin-top:12px;
+}
+.course-card {
+  background:#fff;
+  border-radius:10px;
+  padding:14px;
+  border:1px solid var(--border);
+  box-shadow: 0 10px 30px rgba(11,35,55,0.03);
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+}
+.course-top { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+.course-code { background:#eef6ff; color:#1d4ed8; padding:6px 8px; border-radius:8px; font-weight:700; font-size:12px; }
+.course-semester { color:var(--muted); font-size:12px; }
+.course-title { margin:0; font-size:16px; font-weight:800; }
+.course-desc { color:var(--muted); font-size:13px; min-height:36px; }
+.course-footer { display:flex; justify-content:space-between; align-items:center; color:var(--muted); font-size:13px; }
+
+.panel { background:#fff; border-radius:10px; border:1px solid var(--border); box-shadow: 0 10px 30px rgba(11,35,55,0.03); overflow:hidden; }
+.panel-header { padding:12px 14px; border-bottom:1px solid rgba(0,0,0,0.03); }
+.panel-body { padding:12px 14px; }
+.activity-row { display:flex; gap:12px; align-items:center; padding:10px 0; border-bottom:1px dashed rgba(0,0,0,0.03); }
+.activity-row:last-child { border-bottom:none; }
+.activity-type { min-width:64px; text-transform:uppercase; font-weight:700; color:var(--muted); font-size:12px; }
+.activity-title { font-weight:700; }
+.activity-actions .btn { padding:8px 10px; font-size:13px; }
+
+/* -------------------------
+   Care mode toggle + tooltip
+   ------------------------- */
+.nav-care { display:flex; align-items:center; gap:8px; }
+.care-switch-btn {
+  width:46px;
+  height:26px;
+  border-radius:20px;
+  padding:4px;
+  border:none;
+  background:#eef2f6;
+  display:inline-flex;
+  align-items:center;
+  cursor:pointer;
+  box-shadow: 0 2px 6px rgba(16,24,40,0.04);
+}
+.care-switch-btn[aria-pressed="true"] { background: var(--accent); }
+.care-info[data-tooltip]:hover::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  margin-top:6px;
+  right:18px;
+  background: rgba(10,15,20,0.92);
+  color:#fff;
+  font-size:12px;
+  padding:6px 8px;
+  border-radius:8px;
+  white-space:nowrap;
+  z-index:120;
+  box-shadow: 0 8px 20px rgba(16,24,40,0.12);
+}
+
+/* -------------------------
+   Small helpers & responsive
+   ------------------------- */
+h3,h4{margin:0 0 8px 0;}
+.small{color:var(--muted); font-size:13px;}
+@media (max-width:1100px){
+  .app { grid-template-columns: 1fr; padding:16px; }
+  .left-side, .right-card, .stage-wrap { grid-column:auto; grid-row:auto; position:relative; top:auto; }
+  .left-side { order:-1; } /* narrow: show quick actions above main content */
+  .courses-grid { grid-template-columns: repeat(2, 1fr); }
+  .stats-row { flex-direction:column; }
+}
+@media (max-width:640px){
+  .courses-grid { grid-template-columns: 1fr; }
+  .hero-inner { flex-direction:column; align-items:flex-start; gap:10px; }
+  .tile-row { display:block !important; }
+}
+
+/* accessibility hook for care mode */
+.care-mode body, .care-mode .option { font-size:1.07em; }
+
+
+/* ===== 快速修复：右列 Quick Actions 过高问题 ===== */
+
+/* 1) 让 grid 行按内容高度收缩（避免被左侧大卡拉伸） */
+.app {
+  grid-auto-rows: min-content; /* 改为基于内容高度 */
+  align-items: start;          /* 顶部对齐所有列 */
+}
+
+/* 2) 确保右列容器不再产生占位伸展 */
+.left-side,
+.right-card {
+  position: relative !important;
+  top: auto !important;
+  height: auto !important;
+  max-height: none !important;
+  align-self: start !important;
+  margin-top: 8px; /* 少量上边距，和主舞台对齐更协调 */
+}
+
+/* 3) 右列内卡片按内容收缩，避免占位空白 */
+.left-side .side-card,
+.right-card .side-card {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 12px;
+  padding: 12px;
+}
+
+/* 4) 清理 stage-wrap 顶部多余间距（如果存在） */
+.stage-wrap {
+  margin-top: 0 !important;
+  padding-top: 0 !important;
+}
+
+/* 5) 如果你之前把 .left-side 设为 sticky，且想保持 sticky 效果
+      请改成只对内部 card 使用 sticky（更稳健，不会影响 grid 占位）：
+      （下面被注释的规则是可选的：解除注释即可启用）
+*/
+/*
+.left-side .side-card {
+  position: sticky;
+  top: 84px;            // 顶部留白（与 topbar 高度协调）
+  z-index: 30;
+}
+*/
+
+/* 6) 窄屏下保持原先行为（Quick Actions 在主内容上方） */
+@media (max-width:1100px) {
+  .app { grid-template-columns: 1fr; padding: 16px; }
+  .left-side { order: -1; position: relative !important; top: auto !important; }
+}
+/* ===== 右列容器样式（RightColumn） ===== */
+.right-column {
+  grid-column: 2 / 3;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-self: start;
+  /* 可选：如果想右列随滚动固定（sticky），把下面两行取消注释并微调 top 值 */
+  /* position: sticky; top: 84px; z-index: 20; */
+}
+
+/* 微调 quick-actions 卡片内间距，确保高度合适 */
+.quick-actions .side-card { padding: 14px; }
+.quick-summary .side-card { padding: 14px; }
+
+/* 限制右列总宽度（保持与主布局一致） */
+.right-column .side-card { width: 100%; box-sizing: border-box; }
+
+/* 窄屏下行为仍然回退为单列（Quick Actions 放在主内容上方） */
+@media (max-width: 1100px) {
+  .right-column { grid-column: auto; order: 2; position: relative; top: auto; }
+  .left-side { display:none; } /* 如果你的旧 left-side 仍存在，隐藏它 */
+}
+/* teacher dashboard specific */
+.teacher-form { }
+.side-card { background:var(--panel); border-radius:12px; border:1px solid var(--border); box-shadow:0 8px 28px rgba(11,35,55,0.03); }
+.tile { background:var(--panel); border-radius:12px; padding:14px; border:1px solid var(--border); box-shadow:0 10px 28px rgba(11,35,55,0.03); display:flex; flex-direction:column; justify-content:space-between; min-height:120px; }
+.tile .tile-actions { display:flex; gap:8px; }
+
+/* buttons */
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; border-radius:12px; padding:10px 14px; background:transparent; border:1px solid var(--border); font-weight:800; cursor:pointer; }
+.btn.primary { background:var(--primary); color:#fff; border-color:transparent; box-shadow:0 12px 36px rgba(11,35,55,0.06); }
+
+/* select / inputs consistent */
+input[type="text"], input[type="search"], select, textarea {
+  font-size:14px;
+  border-radius:8px;
+  padding:10px;
+  border:1px solid var(--border);
+  outline:none;
+}
+
+/* responsive tweaks */
+@media (max-width: 980px) {
+  .tile { min-height:100px; }
+  .app, .stage-wrap { padding:12px; }
+  .tile-row { grid-template-columns: 1fr !important; }
+}
+/* Chat-like / Tool switcher styles for AI Playground (append to globals.css) */
+
+/* Tool switcher */
+.tool-switcher {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.tool-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-weight: 700;
+  cursor: pointer;
+  color: var(--muted);
+}
+.tool-btn.active {
+  background: linear-gradient(180deg,#0b141b,#0d1721);
+  color: #fff;
+  box-shadow: 0 12px 36px rgba(11,35,55,0.12);
+}
+
+/* Chat window / bubbles */
+.chat-window { background: linear-gradient(180deg,#fbfdff,#fff); }
+.chat-bubble {
+  padding: 12px 14px;
+  border-radius: 12px;
+  margin-bottom: 10px;
+  max-width: 80%;
+  box-shadow: 0 6px 18px rgba(11,35,55,0.04);
+}
+.chat-bubble.user {
+  margin-left: auto;
+  background: #0f1724;
+  color: #fff;
+}
+.chat-bubble.assistant {
+  margin-right: auto;
+  background: #fff;
+  color: var(--text);
+}
+.bubble-text { white-space: pre-wrap; }
+.bubble-meta { margin-top: 6px; color: var(--muted); font-size: 12px; }
+
+/* tool buttons & layout */
+.ai-topbar .btn { border-radius: 12px; padding: 10px 14px; font-weight: 800; }
+.tool-btn { transition: all .14s ease; }
+
+/* main grid small responsive */
+@media (max-width: 1100px) {
+  .ai-topbar { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .ai-topbar .tool-switcher { order: 1; }
+  .ai-grid { display: block; }
+  .ai-grid > * { margin-bottom: 12px; }
+}
+
+/* helper small styling for side-card if needed */
+.side-card input[type="file"] { width: 100%; }
