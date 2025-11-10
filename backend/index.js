@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS submissions (
 
 // --- Fastify app ---
 const app = Fastify({ logger: true });
+
+// Register plugins first (before creating HTTP server)
 app.register(cors, { origin: true });
 
 // uploads 目录与静态文件
@@ -63,16 +65,19 @@ app.register(staticPlugin, { root: uploadDir, prefix: '/uploads/' });
 // multer 实例（用于在路由内处理 multipart）
 const upload = multer({ dest: uploadDir });
 
-// Socket.IO（使用原生 http server 绑定）
-const server = require('http').createServer(app.server);
-const { Server } = require('socket.io');
-const io = new Server(server, { cors: { origin: '*' } });
+// Socket.IO setup - wait for Fastify to be ready
+let io;
+app.ready().then(() => {
+  io = require('socket.io')(app.server, { 
+    cors: { origin: '*' } 
+  });
 
-io.on('connection', (socket) => {
-  app.log.info('socket connected', socket.id);
-  socket.on('join', ({ room }) => { socket.join(room); });
-  socket.on('leave', ({ room }) => { socket.leave(room); });
-  socket.on('disconnect', () => {});
+  io.on('connection', (socket) => {
+    app.log.info('socket connected', socket.id);
+    socket.on('join', ({ room }) => { socket.join(room); });
+    socket.on('leave', ({ room }) => { socket.leave(room); });
+    socket.on('disconnect', () => {});
+  });
 });
 
 // helper: detect school by student id pattern
@@ -86,6 +91,50 @@ function detectSchool(id) {
 }
 
 // --- Routes ---
+
+// Get all courses
+app.get('/api/courses', async (request, reply) => {
+  try {
+    const courses = db.prepare('SELECT * FROM courses ORDER BY code').all();
+    return reply.send(courses);
+  } catch (err) {
+    request.log.error(err);
+    return reply.code(500).send({ error: 'fetch courses failed', detail: err.message });
+  }
+});
+
+// Get course by id with activities
+app.get('/api/courses/:id', async (request, reply) => {
+  try {
+    const id = request.params.id;
+    const course = db.prepare('SELECT * FROM courses WHERE id=?').get(id);
+    if (!course) return reply.code(404).send({ error: 'course not found' });
+    
+    // Get activities for this course
+    const activities = db.prepare('SELECT * FROM activities WHERE course_id=?').all(id);
+    
+    // Add stats to each activity
+    activities.forEach(act => {
+      const subs = db.prepare('SELECT * FROM submissions WHERE activity_id=?').all(act.id);
+      act.options = JSON.parse(act.options || '[]');
+      const counts = {};
+      act.options.forEach(o => counts[o] = 0);
+      subs.forEach(s => {
+        const payload = JSON.parse(s.payload || '{}');
+        const opt = payload.option || payload.text || 'unknown';
+        if (!(opt in counts)) counts[opt] = 0;
+        counts[opt]++;
+      });
+      act.stats = { counts, submissions: subs.length };
+    });
+    
+    course.activities = activities;
+    return reply.send(course);
+  } catch (err) {
+    request.log.error(err);
+    return reply.code(500).send({ error: 'fetch course failed', detail: err.message });
+  }
+});
 
 // Create activity
 app.post('/api/activities', async (request, reply) => {
@@ -141,7 +190,7 @@ app.post('/api/activities/:id/start', async (request, reply) => {
   const id = request.params.id;
   db.prepare('UPDATE activities SET live=1 WHERE id=?').run(id);
   const act = db.prepare('SELECT * FROM activities WHERE id=?').get(id);
-  io.to(id).emit('activity:start', { id: act.id, title: act.title });
+  if(io) io.to(id).emit('activity:start', { id: act.id, title: act.title });
   return reply.send({ ok: true });
 });
 
@@ -149,7 +198,7 @@ app.post('/api/activities/:id/start', async (request, reply) => {
 app.post('/api/activities/:id/stop', async (request, reply) => {
   const id = request.params.id;
   db.prepare('UPDATE activities SET live=0 WHERE id=?').run(id);
-  io.to(id).emit('activity:stop', { id });
+  if(io) io.to(id).emit('activity:stop', { id });
   return reply.send({ ok: true });
 });
 
@@ -164,7 +213,7 @@ app.post('/api/activities/:id/submit', async (request, reply) => {
     db.prepare('INSERT INTO submissions (id, activity_id, user_name, school, student_id, payload) VALUES (?, ?, ?, ?, ?, ?)')
       .run(sid, id, body.user_name || null, school, body.student_id || null, payload);
     const subs = db.prepare('SELECT * FROM submissions WHERE activity_id=?').all(id);
-    io.to(id).emit('submission:update', { counts: subs.length });
+    if(io) io.to(id).emit('submission:update', { counts: subs.length });
     return reply.send({ ok: true, id: sid });
   } catch (err) {
     request.log.error(err);
@@ -247,11 +296,10 @@ app.get('/api/health', async (request, reply) => {
 
 // start server
 const PORT = process.env.PORT || 4000;
-server.listen(PORT, '0.0.0.0', (err) => {
+app.listen({ port: PORT, host: '0.0.0.0' }, (err, address) => {
   if (err) {
     app.log.error(err);
     process.exit(1);
-  } else {
-    app.log.info('Server listening on ' + PORT);
   }
+  app.log.info(`Server listening on ${address}`);
 });
