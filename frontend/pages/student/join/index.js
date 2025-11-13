@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from 'react'
 import axios from 'axios'
+import { Search, LogIn, BookOpen, Activity, CheckCircle, XCircle, Clock, Settings } from 'lucide-react'
 
 const STATUS = {
   NOT_STARTED: '未開始',
@@ -14,6 +15,27 @@ function detectStatus(act){
   return STATUS.NOT_STARTED
 }
 
+const TypeBadge = ({ type }) => {
+  const style = {
+    POLL: "bg-sky-100 text-sky-700",
+    QUIZ: "bg-violet-100 text-violet-700",
+    WORDCLOUD: "bg-emerald-100 text-emerald-700",
+    SHORT_ANSWER: "bg-amber-100 text-amber-800",
+    MINI_GAME: "bg-rose-100 text-rose-700",
+  }[type] || "bg-slate-100 text-slate-700";
+  return <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${style}`}>{type}</span>;
+};
+
+const StateDot = ({ status }) => {
+  const color = status === STATUS.ONGOING ? "bg-emerald-500" : status === STATUS.ENDED ? "bg-slate-300" : "bg-slate-400";
+  return (
+    <div className="flex items-center gap-2">
+      <span className={`inline-block h-2.5 w-2.5 rounded-full ${color}`} />
+      <span className="text-slate-600 text-sm">{status}</span>
+    </div>
+  );
+};
+
 export default function StudentJoin(){
   const [code, setCode] = useState('')
   const [activity, setActivity] = useState(null)
@@ -23,16 +45,16 @@ export default function StudentJoin(){
   const [courses, setCourses] = useState([])
   const [selectedCourse, setSelectedCourse] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [activeSidebar, setActiveSidebar] = useState("Courses")
+  const [myActivities, setMyActivities] = useState([]) // 我参与过的活动
+  const [activityHistory, setActivityHistory] = useState([]) // 历史记录
   const socketRef = useRef(null)
 
   // Load courses from backend on component mount
   useEffect(()=>{
     fetchCourses()
-  }, [])
-
-  // Load courses from backend on component mount
-  useEffect(()=>{
-    fetchCourses()
+    loadMyActivities()
+    loadHistory()
   }, [])
 
   useEffect(()=>{
@@ -71,7 +93,7 @@ export default function StudentJoin(){
       )
       
       setCourses(coursesWithActivities)
-      if(coursesWithActivities.length > 0) {
+      if(coursesWithActivities.length > 0 && !selectedCourse) {
         setSelectedCourse(coursesWithActivities[0].id)
       }
       
@@ -83,6 +105,75 @@ export default function StudentJoin(){
       alert('❌ 獲取課程失敗：' + err.message)
     }finally{
       setLoading(false)
+    }
+  }
+
+  // Load my participated activities
+  async function loadMyActivities(){
+    try {
+      // 获取所有课程的所有活动
+      const res = await axios.get('http://localhost:4000/api/courses')
+      const allActivities = []
+      
+      for(const course of res.data) {
+        try {
+          const courseDetail = await axios.get(`http://localhost:4000/api/courses/${course.id}`)
+          if(courseDetail.data.activities) {
+            courseDetail.data.activities.forEach(act => {
+              allActivities.push({
+                ...act,
+                courseName: course.name,
+                courseCode: course.code
+              })
+            })
+          }
+        } catch(err) {
+          console.warn('Failed to load activities for course', course.id)
+        }
+      }
+      
+      // 按状态分类：进行中的活动优先
+      const ongoing = allActivities.filter(a => detectStatus(a) === STATUS.ONGOING)
+      const ended = allActivities.filter(a => detectStatus(a) === STATUS.ENDED)
+      const notStarted = allActivities.filter(a => detectStatus(a) === STATUS.NOT_STARTED)
+      
+      setMyActivities([...ongoing, ...notStarted, ...ended])
+    } catch(err) {
+      console.error('Failed to load my activities:', err)
+    }
+  }
+
+  // Load activity history
+  async function loadHistory(){
+    try {
+      const res = await axios.get('http://localhost:4000/api/courses')
+      const historyActivities = []
+      
+      for(const course of res.data) {
+        try {
+          const courseDetail = await axios.get(`http://localhost:4000/api/courses/${course.id}`)
+          if(courseDetail.data.activities) {
+            courseDetail.data.activities
+              .filter(a => detectStatus(a) === STATUS.ENDED)
+              .forEach(act => {
+                historyActivities.push({
+                  ...act,
+                  courseName: course.name,
+                  courseCode: course.code,
+                  endTime: new Date().toISOString() // 实际应从后端获取
+                })
+              })
+          }
+        } catch(err) {
+          console.warn('Failed to load history for course', course.id)
+        }
+      }
+      
+      // 按时间排序（最新的在前）
+      historyActivities.sort((a, b) => new Date(b.endTime) - new Date(a.endTime))
+      setActivityHistory(historyActivities)
+    } catch(err) {
+      console.error('Failed to load history:', err)
     }
   }
 
@@ -186,11 +277,15 @@ export default function StudentJoin(){
       case 'POLL':
       case 'QUIZ':
         return (
-          <div className="options">
+          <div className="grid gap-3">
             {(activity.options || []).map(o=> (
               <div 
                 key={o} 
-                className={`option ${selection===o? 'active':''}`} 
+                className={`rounded-xl border p-4 cursor-pointer transition-all ${
+                  selection===o 
+                    ? 'border-slate-900 bg-slate-900 text-white' 
+                    : 'border-slate-200 hover:border-slate-400 hover:bg-slate-50'
+                }`}
                 onClick={()=>{
                   if(status !== STATUS.ONGOING) {
                     if(status === STATUS.NOT_STARTED) return alert('❌ 活動尚未開始，無法選擇')
@@ -200,8 +295,12 @@ export default function StudentJoin(){
                   alert(`✓ 已選擇：${o}`)
                 }}
               >
-                <div className="label">{o}</div>
-                <div className="count">{(activity.stats && activity.stats.counts && activity.stats.counts[o]) || 0} 票</div>
+                <div className="flex justify-between items-center">
+                  <div className="font-semibold">{o}</div>
+                  <div className={`text-sm ${selection===o ? 'text-slate-200' : 'text-slate-500'}`}>
+                    {(activity.stats && activity.stats.counts && activity.stats.counts[o]) || 0} 票
+                  </div>
+                </div>
               </div>
             ))}
           </div>
@@ -209,9 +308,9 @@ export default function StudentJoin(){
       case 'WORDCLOUD':
         return (
           <div>
-            <label className="small">輸入用於 Word Cloud 的文字</label>
+            <label className="block text-sm font-medium text-slate-700 mb-2">輸入用於 Word Cloud 的文字</label>
             <input 
-              className="w-full border p-2 rounded mt-2" 
+              className="w-full border border-slate-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent disabled:bg-slate-100 disabled:text-slate-500" 
               value={textValue} 
               onChange={e=>setTextValue(e.target.value)}
               onFocus={()=>{
@@ -228,9 +327,9 @@ export default function StudentJoin(){
       case 'SHORT_ANSWER':
         return (
           <div>
-            <label className="small">輸入你的短答</label>
+            <label className="block text-sm font-medium text-slate-700 mb-2">輸入你的短答</label>
             <textarea 
-              className="w-full border p-2 rounded mt-2" 
+              className="w-full border border-slate-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent disabled:bg-slate-100 disabled:text-slate-500" 
               rows={4} 
               value={textValue} 
               onChange={e=>setTextValue(e.target.value)}
@@ -247,481 +346,541 @@ export default function StudentJoin(){
         )
       case 'MINI_GAME':
         return (
-          <div className="tile">
-            <div className="tile-body">
-              <h4 className="activity-title">迷你遊戲參與</h4>
-              <p className="small">點擊參與，等待老師開始遊戲或收到進一步指示。</p>
-            </div>
-            <div className="tile-actions">
-              <button 
-                className="btn primary" 
-                onClick={()=>{
-                  if(status !== STATUS.ONGOING) {
-                    if(status === STATUS.NOT_STARTED) return alert('❌ 遊戲尚未開始')
-                    if(status === STATUS.ENDED) return alert('❌ 遊戲已結束')
-                  }
-                  setSelection('join')
-                  alert('✅ 已加入遊戲！')
-                }}
-                disabled={status !== STATUS.ONGOING}
-              >
-                {status !== STATUS.ONGOING ? '遊戲未開放' : '參與遊戲'}
-              </button>
-            </div>
+          <div className="rounded-xl border border-slate-200 p-6">
+            <h4 className="text-lg font-semibold text-slate-900 mb-2">迷你遊戲參與</h4>
+            <p className="text-sm text-slate-600 mb-4">點擊參與，等待老師開始遊戲或收到進一步指示。</p>
+            <button 
+              className={`px-6 py-3 rounded-xl text-sm font-semibold transition-colors ${
+                status !== STATUS.ONGOING 
+                  ? 'bg-slate-200 text-slate-500 cursor-not-allowed' 
+                  : 'bg-slate-900 text-white hover:bg-slate-800'
+              }`}
+              onClick={()=>{
+                if(status !== STATUS.ONGOING) {
+                  if(status === STATUS.NOT_STARTED) return alert('❌ 遊戲尚未開始')
+                  if(status === STATUS.ENDED) return alert('❌ 遊戲已結束')
+                }
+                setSelection('join')
+                alert('✅ 已加入遊戲！')
+              }}
+              disabled={status !== STATUS.ONGOING}
+            >
+              {status !== STATUS.ONGOING ? '遊戲未開放' : '參與遊戲'}
+            </button>
           </div>
         )
       default:
-        return <div className="small">未知活動類型</div>
+        return <div className="text-sm text-slate-500">未知活動類型</div>
     }
   }
 
   return (
-    <div className="stage-card">
-      {/* Backend connection status indicator */}
-      <div style={{
-        marginBottom: 20, 
-        padding: 16, 
-        background: '#1a1a1a', 
-        borderRadius: 12, 
-        color: 'white', 
-        fontSize: 13, 
-        boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-        border: '1px solid #333'
-      }}>
-        <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
-          <div>
-            <strong style={{fontSize: 16, letterSpacing: '0.5px'}}>🎓 學生活動參與系統</strong>
-            <div style={{marginTop: 6, opacity: 0.8, fontSize: 12}}>
-              系統狀態：{loading ? '⏳ 檢查中...' : courses.length > 0 ? '✓ 已連接' : '✗ 未連接'}
-            </div>
-          </div>
-          <button 
-            onClick={fetchCourses} 
-            disabled={loading}
-            style={{
-              background: loading ? '#2a2a2a' : '#333', 
-              border: '1px solid #444', 
-              color: 'white', 
-              padding: '8px 16px', 
-              borderRadius: 8,
-              cursor: loading ? 'not-allowed' : 'pointer',
-              fontSize: 12,
-              fontWeight: 500,
-              transition: 'all 0.2s ease'
-            }}
-            onMouseEnter={e => !loading && (e.currentTarget.style.background = '#404040')}
-            onMouseLeave={e => !loading && (e.currentTarget.style.background = '#333')}
-          >
-            {loading ? '載入中...' : '↻ 刷新'}
-          </button>
-        </div>
-      </div>
-      
-      {!activity ? (
-        <div>
-          <h3 className="stage-title" style={{fontSize: 24, fontWeight: 700, marginBottom: 8, color: '#1a1a1a'}}>加入活動</h3>
-          <p className="small" style={{color: '#666', fontSize: 14, marginBottom: 20}}>選擇課程並加入活動，或輸入活動代碼直接參與</p>
-          
-          {/* Quick join by code */}
-          <div style={{
-            marginTop:20, 
-            padding: 20, 
-            background: '#f5f5f5', 
-            borderRadius: 12, 
-            border: '1px solid #e0e0e0',
-            transition: 'all 0.3s ease'
-          }}>
-            <div style={{fontWeight: 600, marginBottom: 12, fontSize: 15, color: '#1a1a1a'}}>🔍 快速加入</div>
-            <div style={{display: 'flex', gap: 10}}>
-              <input 
-                className="w-full border p-2 rounded" 
-                placeholder="輸入活動代碼 (例如: POLL01)" 
-                value={code} 
-                onChange={e=>setCode(e.target.value)}
-                style={{
-                  flex: 1, 
-                  padding: '12px 16px', 
-                  fontSize: 14, 
-                  border: '1px solid #d0d0d0',
-                  borderRadius: 8,
-                  outline: 'none',
-                  transition: 'border 0.2s ease'
-                }}
-                onFocus={e => e.target.style.border = '1px solid #666'}
-                onBlur={e => e.target.style.border = '1px solid #d0d0d0'}
-              />
-              <button 
-                className="btn primary" 
-                onClick={join} 
-                style={{
-                  whiteSpace: 'nowrap',
-                  background: '#1a1a1a',
-                  color: 'white',
-                  padding: '12px 24px',
-                  borderRadius: 8,
-                  border: 'none',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  fontSize: 14,
-                  transition: 'all 0.2s ease'
-                }}
-                onMouseEnter={e => e.currentTarget.style.background = '#333'}
-                onMouseLeave={e => e.currentTarget.style.background = '#1a1a1a'}
-              >
-                加入活動
-              </button>
-            </div>
-          </div>
-
-          {/* Course tabs */}
-          <div style={{marginTop: 32}}>
-            <h4 style={{margin: 0, marginBottom: 16, fontSize: 18, fontWeight: 700, color: '#1a1a1a'}}>📚 我的課程</h4>
-            
-            {loading && <div className="small" style={{padding: 40, textAlign: 'center', color: '#999', fontSize: 14}}>正在載入課程...</div>}
-            
-            {!loading && courses.length === 0 && (
-              <div style={{padding: 50, textAlign: 'center', background: '#fafafa', borderRadius: 12, border: '1px solid #e0e0e0'}}>
-                <div style={{fontSize: 48, marginBottom: 12, opacity: 0.3}}>📭</div>
-                <div style={{color: '#999', fontSize: 14}}>暫無可用課程</div>
-              </div>
-            )}
-            
-            {!loading && courses.length > 0 && (
-              <>
-                {/* Course tabs */}
-                <div style={{
-                  display: 'flex', 
-                  gap: 10, 
-                  overflowX: 'auto', 
-                  paddingBottom: 12, 
-                  marginBottom: 24, 
-                  borderBottom: '2px solid #e0e0e0'
-                }}>
-                  {courses.map(course => (
-                    <button
-                      key={course.id}
-                      onClick={() => setSelectedCourse(course.id)}
-                      style={{
-                        padding: '12px 20px',
-                        border: selectedCourse === course.id ? '2px solid #1a1a1a' : '2px solid #e0e0e0',
-                        background: selectedCourse === course.id ? '#1a1a1a' : 'white',
-                        color: selectedCourse === course.id ? 'white' : '#666',
-                        borderRadius: 10,
-                        cursor: 'pointer',
-                        fontWeight: selectedCourse === course.id ? 600 : 500,
-                        fontSize: 13,
-                        whiteSpace: 'nowrap',
-                        transition: 'all 0.3s ease',
-                        boxShadow: selectedCourse === course.id ? '0 2px 8px rgba(0,0,0,0.15)' : 'none'
-                      }}
-                      onMouseEnter={e => {
-                        if(selectedCourse !== course.id) {
-                          e.currentTarget.style.borderColor = '#999';
-                          e.currentTarget.style.background = '#fafafa';
-                        }
-                      }}
-                      onMouseLeave={e => {
-                        if(selectedCourse !== course.id) {
-                          e.currentTarget.style.borderColor = '#e0e0e0';
-                          e.currentTarget.style.background = 'white';
-                        }
-                      }}
-                    >
-                      <div style={{fontWeight: 600}}>{course.code}</div>
-                      <div style={{fontSize: 11, opacity: 0.8, marginTop: 3}}>
-                        {course.activities?.length || 0} 活動
-                      </div>
-                    </button>
-                  ))}
-                </div>
-
-                {/* Selected course details */}
-                {selectedCourse && (() => {
-                  const course = courses.find(c => c.id === selectedCourse);
-                  if (!course) return null;
-                  
-                  return (
-                    <div>
-                      {/* Course info card */}
-                      <div style={{
-                        padding: 24,
-                        background: 'linear-gradient(135deg, #f5f5f5 0%, #e8e8e8 100%)',
-                        borderRadius: 16,
-                        marginBottom: 24,
-                        boxShadow: '0 2px 12px rgba(0,0,0,0.08)',
-                        border: '1px solid #d0d0d0'
-                      }}>
-                        <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'start', marginBottom: 16}}>
-                          <div>
-                            <div style={{fontSize: 22, fontWeight: 700, color: '#1a1a1a', letterSpacing: '-0.5px'}}>{course.name}</div>
-                            <div style={{fontSize: 14, color: '#666', marginTop: 6}}>{course.name_en}</div>
-                          </div>
-                          <div style={{
-                            padding: '6px 14px',
-                            background: course.course_nature === '必修' ? '#1a1a1a' : '#666',
-                            color: 'white',
-                            borderRadius: 8,
-                            fontSize: 12,
-                            fontWeight: 600,
-                            letterSpacing: '0.5px'
-                          }}>
-                            {course.course_nature}
-                          </div>
-                        </div>
-                        
-                        <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 16, marginTop: 20}}>
-                          <div>
-                            <div style={{fontSize: 11, color: '#999', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.5px'}}>授課教師</div>
-                            <div style={{fontSize: 14, fontWeight: 600, color: '#1a1a1a'}}>{course.teacher}</div>
-                            <div style={{fontSize: 12, color: '#999', marginTop: 2}}>{course.teacher_en}</div>
-                          </div>
-                          <div>
-                            <div style={{fontSize: 11, color: '#999', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.5px'}}>課程類型</div>
-                            <div style={{fontSize: 14, fontWeight: 600, color: '#1a1a1a'}}>{course.course_type}</div>
-                          </div>
-                          <div>
-                            <div style={{fontSize: 11, color: '#999', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.5px'}}>學期</div>
-                            <div style={{fontSize: 14, fontWeight: 600, color: '#1a1a1a'}}>{course.semester}</div>
-                          </div>
-                          <div>
-                            <div style={{fontSize: 11, color: '#999', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.5px'}}>學分</div>
-                            <div style={{fontSize: 14, fontWeight: 600, color: '#1a1a1a'}}>{course.credits} 學分</div>
-                          </div>
-                        </div>
-                        
-                        {course.description && (
-                          <div style={{marginTop: 20, paddingTop: 20, borderTop: '1px solid #d0d0d0'}}>
-                            <div style={{fontSize: 11, color: '#999', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.5px'}}>課程簡介</div>
-                            <div style={{fontSize: 13, color: '#4a4a4a', lineHeight: 1.8}}>{course.description}</div>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Activities */}
-                      <div>
-                        <div style={{fontSize: 16, fontWeight: 700, marginBottom: 16, color: '#1a1a1a'}}>
-                          🎯 課程活動 <span style={{color: '#999', fontSize: 14, fontWeight: 500}}>({course.activities?.length || 0})</span>
-                        </div>
-                        
-                        {(!course.activities || course.activities.length === 0) ? (
-                          <div style={{padding: 50, textAlign: 'center', background: '#fafafa', borderRadius: 12, border: '1px solid #e0e0e0'}}>
-                            <div style={{fontSize: 36, marginBottom: 10, opacity: 0.3}}>📝</div>
-                            <div style={{color: '#999', fontSize: 14}}>此課程暫無活動</div>
-                          </div>
-                        ) : (
-                          <div style={{display: 'grid', gap: 14}}>
-                            {course.activities.map(a => (
-                              <div key={a.id} style={{
-                                border: '1px solid #e0e0e0',
-                                borderRadius: 12,
-                                overflow: 'hidden',
-                                background: 'white',
-                                boxShadow: '0 1px 3px rgba(0,0,0,0.08)',
-                                transition: 'all 0.3s ease',
-                                cursor: 'pointer'
-                              }}
-                              onMouseEnter={e => {
-                                e.currentTarget.style.boxShadow = '0 4px 16px rgba(0,0,0,0.12)';
-                                e.currentTarget.style.transform = 'translateY(-2px)';
-                              }}
-                              onMouseLeave={e => {
-                                e.currentTarget.style.boxShadow = '0 1px 3px rgba(0,0,0,0.08)';
-                                e.currentTarget.style.transform = 'translateY(0)';
-                              }}
-                              >
-                                <div style={{padding: 20}}>
-                                  <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'start', marginBottom: 12}}>
-                                    <div style={{flex: 1}}>
-                                      <div style={{fontSize: 16, fontWeight: 700, color: '#1a1a1a', marginBottom: 8}}>
-                                        {a.title}
-                                      </div>
-                                      <div style={{display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center'}}>
-                                        <span style={{
-                                          fontSize: 11,
-                                          padding: '4px 10px',
-                                          background: '#f0f0f0',
-                                          color: '#333',
-                                          borderRadius: 6,
-                                          fontWeight: 600,
-                                          letterSpacing: '0.5px',
-                                          textTransform: 'uppercase'
-                                        }}>
-                                          {a.type}
-                                        </span>
-                                        <span style={{fontSize: 12, color: '#999'}}>
-                                          代碼: <strong style={{color: '#666'}}>{a.code}</strong>
-                                        </span>
-                                        <span style={{fontSize: 12, color: '#999'}}>
-                                          👥 <strong style={{color: '#666'}}>{a.stats?.submissions || 0}</strong> 人參與
-                                        </span>
-                                      </div>
-                                    </div>
-                                    <div style={{textAlign: 'right', marginLeft: 16}}>
-                                      <div style={{fontSize: 10, color: '#999', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.5px'}}>狀態</div>
-                                      <div style={{
-                                        fontSize: 12,
-                                        fontWeight: 700,
-                                        padding: '5px 12px',
-                                        borderRadius: 8,
-                                        background: detectStatus(a) === STATUS.ONGOING ? '#1a1a1a' : 
-                                                   detectStatus(a) === STATUS.ENDED ? '#e0e0e0' : '#f5f5f5',
-                                        color: detectStatus(a) === STATUS.ONGOING ? 'white' : 
-                                               detectStatus(a) === STATUS.ENDED ? '#666' : '#999',
-                                        letterSpacing: '0.5px'
-                                      }}>
-                                        {detectStatus(a)}
-                                      </div>
-                                    </div>
-                                  </div>
-                                </div>
-                                <div style={{
-                                  padding: '14px 20px',
-                                  background: '#fafafa',
-                                  borderTop: '1px solid #e8e8e8',
-                                  display: 'flex',
-                                  justifyContent: 'flex-end'
-                                }}>
-                                  <button 
-                                    className="btn primary" 
-                                    onClick={() => { setActivity(a); setStatus(detectStatus(a)) }}
-                                    style={{
-                                      padding: '10px 24px',
-                                      fontSize: 13,
-                                      fontWeight: 600,
-                                      background: '#1a1a1a',
-                                      color: 'white',
-                                      border: 'none',
-                                      borderRadius: 8,
-                                      cursor: 'pointer',
-                                      transition: 'all 0.2s ease'
-                                    }}
-                                    onMouseEnter={e => e.currentTarget.style.background = '#333'}
-                                    onMouseLeave={e => e.currentTarget.style.background = '#1a1a1a'}
-                                  >
-                                    進入活動 →
-                                  </button>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })()}
-              </>
-            )}
-          </div>
-        </div>
-      ) : (
-        <div>
-          {/* Back button */}
-          <button 
-            onClick={() => {setActivity(null); setSelection(null); setTextValue('')}}
-            style={{
-              marginBottom: 20,
-              padding: '10px 18px',
-              background: 'white',
-              border: '1px solid #d0d0d0',
-              borderRadius: 8,
-              cursor: 'pointer',
-              fontSize: 13,
-              fontWeight: 500,
-              color: '#333',
-              transition: 'all 0.2s ease'
-            }}
-            onMouseEnter={e => {
-              e.currentTarget.style.background = '#f5f5f5';
-              e.currentTarget.style.borderColor = '#999';
-            }}
-            onMouseLeave={e => {
-              e.currentTarget.style.background = 'white';
-              e.currentTarget.style.borderColor = '#d0d0d0';
-            }}
-          >
-            ← 返回課程列表
-          </button>
-
-          <div className="stage-header" style={{
-            background: '#1a1a1a',
-            padding: 24,
-            borderRadius: 16,
-            color: 'white',
-            marginBottom: 24,
-            boxShadow: '0 4px 16px rgba(0,0,0,0.15)',
-            border: '1px solid #333'
-          }}>
-            <div>
-              <div className="stage-title" style={{color: 'white', fontSize: 22, marginBottom: 10, fontWeight: 700, letterSpacing: '-0.5px'}}>{activity.title}</div>
-              <div style={{fontSize: 13, opacity: 0.8}}>
-                類型：<strong>{(activity.type||'POLL')}</strong> • 代碼：<strong>{activity.code || activity.id}</strong>
-              </div>
-            </div>
-            <div style={{textAlign:'right', marginTop: 16}}>
-              <div style={{fontSize: 10, opacity: 0.7, marginBottom: 6, textTransform: 'uppercase', letterSpacing: '1px'}}>活動狀態</div>
-              <div style={{
-                display: 'inline-block',
-                padding: '8px 16px',
-                background: status === STATUS.ONGOING ? 'white' : 'rgba(255,255,255,0.2)',
-                color: status === STATUS.ONGOING ? '#1a1a1a' : 'white',
-                borderRadius: 10,
-                fontSize: 14,
-                fontWeight: 700,
-                letterSpacing: '0.5px',
-                border: status === STATUS.ONGOING ? 'none' : '1px solid rgba(255,255,255,0.3)'
-              }}>
-                {status}
-              </div>
-            </div>
-          </div>
-
-          <div style={{marginTop:20}}>
-            {renderOptions()}
-          </div>
-
-          <div style={{
-            marginTop: 24,
-            padding: 20,
-            background: '#f5f5f5',
-            borderRadius: 12,
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            border: '1px solid #e0e0e0'
-          }}>
-            <div>
-              <div style={{fontSize: 11, color: '#999', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.5px'}}>參與統計</div>
-              <div style={{fontSize: 24, fontWeight: 700, color: '#1a1a1a'}}>
-                {(activity.stats && activity.stats.submissions) || 0} <span style={{fontSize: 14, fontWeight: 500, color: '#666'}}>人次</span>
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      {/* 顶栏 - 模仿 teacher 页面 */}
+      <header className="sticky top-0 z-20 bg-white/80 backdrop-blur border-b border-slate-200">
+        <div className="mx-auto max-w-7xl px-4 py-3 flex items-center gap-3">
+          <div className="font-semibold">Interactive Learning · 學生端</div>
+          <div className="ml-auto flex items-center gap-2">
+            <div className="hidden md:block w-64">
+              <div className="relative">
+                <Search className="absolute left-2 top-2.5 h-4 w-4 text-slate-400" />
+                <input 
+                  className="pl-8 w-full border rounded-xl h-9 px-3 text-sm" 
+                  placeholder="搜索活動代碼..." 
+                  value={code}
+                  onChange={e=>setCode(e.target.value)}
+                  onKeyPress={e => e.key === 'Enter' && join()}
+                />
               </div>
             </div>
             <button 
-              className="btn primary" 
-              onClick={submit} 
-              disabled={status!==STATUS.ONGOING}
-              style={{
-                padding: '14px 36px',
-                fontSize: 15,
-                fontWeight: 600,
-                background: status===STATUS.ONGOING ? '#1a1a1a' : '#d0d0d0',
-                color: status===STATUS.ONGOING ? 'white' : '#999',
-                border: 'none',
-                borderRadius: 10,
-                cursor: status===STATUS.ONGOING ? 'pointer' : 'not-allowed',
-                transition: 'all 0.2s ease'
-              }}
-              onMouseEnter={e => {
-                if(status===STATUS.ONGOING) e.currentTarget.style.background = '#333';
-              }}
-              onMouseLeave={e => {
-                if(status===STATUS.ONGOING) e.currentTarget.style.background = '#1a1a1a';
-              }}
+              className="rounded-xl border px-3 h-9 text-sm flex items-center gap-2 hover:bg-slate-50"
+              onClick={join}
             >
-              {status===STATUS.ONGOING ? '✓ 提交答案' : '無法提交'}
+              快速加入 <LogIn className="h-4 w-4" />
             </button>
           </div>
         </div>
-      )}
+      </header>
+
+      <div className="mx-auto max-w-7xl grid grid-cols-12 gap-4 px-4 py-6">
+        {/* 左側邊欄 - 模仿 teacher 頁面 */}
+        <aside className="col-span-12 lg:col-span-3">
+          <div className="rounded-2xl shadow-sm bg-white border">
+            <div className="p-5 border-b">
+              <div className="text-base font-semibold flex items-center gap-2">
+                <BookOpen className="h-5 w-5" /> 導航
+              </div>
+              <div className="text-slate-500 text-sm mt-1">選擇您的課程與活動</div>
+            </div>
+
+            <div className="p-4 grid gap-2">
+              {["Courses", "My Activities", "History", "Settings"].map((name) => (
+                <button
+                  key={name}
+                  onClick={() => setActiveSidebar(name)}
+                  className={`flex items-center gap-2 h-10 px-3 rounded-xl text-left ${
+                    activeSidebar === name ? "bg-slate-900 text-white" : "hover:bg-slate-100 text-slate-700"
+                  }`}
+                >
+                  {name}
+                </button>
+              ))}
+
+              {/* 連接狀態 */}
+              <div className="mt-4 rounded-xl bg-slate-100 p-3">
+                <div className="text-xs text-slate-600 mb-2">系統狀態</div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-medium">後端連接</span>
+                  <div className="flex items-center gap-2">
+                    <span className={`inline-block h-2.5 w-2.5 rounded-full ${
+                      courses.length > 0 ? 'bg-emerald-500' : 'bg-slate-400'
+                    }`} />
+                    <span className="text-xs text-slate-600">
+                      {loading ? '檢查中' : courses.length > 0 ? '已連接' : '未連接'}
+                    </span>
+                  </div>
+                </div>
+                <button 
+                  onClick={fetchCourses}
+                  disabled={loading}
+                  className="mt-2 w-full rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs h-7 disabled:opacity-50"
+                >
+                  {loading ? '載入中...' : '↻ 刷新課程'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        {/* 主內容區 - 模仿 teacher 頁面的卡片佈局 */}
+        <main className="col-span-12 lg:col-span-9 grid gap-4">
+          {!activity ? (
+            <>
+              {/* Courses 视图 */}
+              {activeSidebar === "Courses" && (
+                <>
+                  {/* 課程選擇區 - 類似 Live Session Control */}
+                  <div className="grid grid-cols-12 gap-4">
+                    <div className="col-span-12 rounded-2xl bg-white border">
+                      <div className="p-5 border-b">
+                        <div className="text-base font-semibold flex items-center gap-2">
+                          <BookOpen className="h-5 w-5" /> 我的課程
+                        </div>
+                        <div className="text-slate-500 text-sm">選擇課程查看可用活動</div>
+                      </div>
+                      
+                      {loading && (
+                        <div className="p-12 text-center text-slate-500 text-sm">
+                          正在載入課程...
+                        </div>
+                      )}
+                      
+                      {!loading && courses.length === 0 && (
+                        <div className="p-12 text-center">
+                          <div className="text-4xl mb-3 opacity-30">📭</div>
+                          <div className="text-slate-500 text-sm mb-4">暫無可用課程</div>
+                          <button 
+                            onClick={fetchCourses}
+                            className="rounded-xl bg-slate-900 text-white px-4 h-9 text-sm hover:bg-slate-800"
+                          >
+                            重新載入
+                          </button>
+                        </div>
+                      )}
+                      
+                      {!loading && courses.length > 0 && (
+                        <div className="p-5">
+                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                            {courses.map(course => (
+                              <button
+                                key={course.id}
+                                onClick={() => setSelectedCourse(course.id)}
+                                className={`text-left rounded-xl border p-4 transition-all ${
+                                  selectedCourse === course.id
+                                    ? 'border-slate-900 bg-slate-50 shadow-sm'
+                                    : 'border-slate-200 hover:border-slate-400 hover:bg-slate-50'
+                                }`}
+                              >
+                                <div className="font-semibold text-slate-900 mb-1">{course.code}</div>
+                                <div className="text-xs text-slate-600 mb-2">{course.name}</div>
+                                <div className="flex items-center justify-between">
+                                  <span className={`text-xs px-2 py-0.5 rounded ${
+                                    course.course_nature === '必修' 
+                                      ? 'bg-slate-900 text-white' 
+                                      : 'bg-slate-200 text-slate-700'
+                                  }`}>
+                                    {course.course_nature}
+                                  </span>
+                                  <span className="text-xs text-slate-500">
+                                    {course.activities?.length || 0} 活動
+                                  </span>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 課程詳情 - 類似 teacher 的統計卡片 */}
+                  {selectedCourse && (() => {
+                    const course = courses.find(c => c.id === selectedCourse);
+                    if (!course) return null;
+                    
+                    return (
+                      <div className="grid grid-cols-12 gap-4">
+                        {/* 課程資訊卡片 */}
+                        <div className="col-span-12 md:col-span-8 rounded-2xl bg-white border">
+                          <div className="p-5 border-b">
+                            <div className="text-base font-semibold">{course.name}</div>
+                            <div className="text-slate-500 text-sm">{course.name_en}</div>
+                          </div>
+                          <div className="p-5 grid grid-cols-2 md:grid-cols-4 gap-4">
+                            <div>
+                              <div className="text-xs text-slate-500 mb-1">授課教師</div>
+                              <div className="text-sm font-semibold text-slate-900">{course.teacher}</div>
+                            </div>
+                            <div>
+                              <div className="text-xs text-slate-500 mb-1">課程類型</div>
+                              <div className="text-sm font-semibold text-slate-900">{course.course_type}</div>
+                            </div>
+                            <div>
+                              <div className="text-xs text-slate-500 mb-1">學期</div>
+                              <div className="text-sm font-semibold text-slate-900">{course.semester}</div>
+                            </div>
+                            <div>
+                              <div className="text-xs text-slate-500 mb-1">學分</div>
+                              <div className="text-sm font-semibold text-slate-900">{course.credits} 學分</div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 統計卡片 */}
+                        <div className="col-span-12 md:col-span-4 rounded-2xl bg-white border">
+                          <div className="p-5">
+                            <div className="text-xs text-slate-500 mb-1">課程活動總數</div>
+                            <div className="text-3xl font-semibold mb-1">{course.activities?.length || 0}</div>
+                            <div className="text-xs text-slate-500">
+                              {course.activities?.filter(a => detectStatus(a) === STATUS.ONGOING).length || 0} 進行中
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* 活動列表 - 類似 teacher 的活動表格 */}
+                  {selectedCourse && (() => {
+                    const course = courses.find(c => c.id === selectedCourse);
+                    if (!course) return null;
+                    
+                    return (
+                      <div className="rounded-2xl bg-white border">
+                        <div className="p-5 border-b">
+                          <div className="text-base font-semibold flex items-center gap-2">
+                            <Activity className="h-5 w-5" /> 課程活動
+                          </div>
+                          <div className="text-slate-500 text-sm">點擊活動卡片進入參與</div>
+                        </div>
+                        
+                        {(!course.activities || course.activities.length === 0) ? (
+                          <div className="p-12 text-center">
+                            <div className="text-3xl mb-2 opacity-30">📝</div>
+                            <div className="text-slate-500 text-sm">此課程暫無活動</div>
+                          </div>
+                        ) : (
+                          <div className="p-5 overflow-x-auto">
+                            <table className="w-full text-sm">
+                              <thead className="text-left text-slate-500">
+                                <tr>
+                                  <th className="py-2">類型</th>
+                                  <th className="py-2">標題</th>
+                                  <th className="py-2">狀態</th>
+                                  <th className="py-2 text-right">參與數</th>
+                                  <th className="py-2">操作</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {course.activities.map((a) => (
+                                  <tr key={a.id} className="border-t hover:bg-slate-50">
+                                    <td className="py-3 whitespace-nowrap">
+                                      <TypeBadge type={a.type} />
+                                    </td>
+                                    <td className="py-3 font-medium">{a.title}</td>
+                                    <td className="py-3">
+                                      <StateDot status={detectStatus(a)} />
+                                    </td>
+                                    <td className="py-3 text-right">{a.stats?.submissions || 0}</td>
+                                    <td className="py-3">
+                                      <button
+                                        onClick={() => { setActivity(a); setStatus(detectStatus(a)) }}
+                                        className="rounded-lg bg-slate-900 text-white px-3 py-1.5 text-xs hover:bg-slate-800"
+                                      >
+                                        進入 →
+                                      </button>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </>
+              )}
+
+              {/* My Activities 视图 */}
+              {activeSidebar === "My Activities" && (
+                <div className="rounded-2xl bg-white border">
+                  <div className="p-5 border-b">
+                    <div className="text-base font-semibold flex items-center gap-2">
+                      <Activity className="h-5 w-5" /> 我的活動
+                    </div>
+                    <div className="text-slate-500 text-sm">所有課程的活動彙總</div>
+                  </div>
+                  
+                  {myActivities.length === 0 ? (
+                    <div className="p-12 text-center">
+                      <div className="text-3xl mb-2 opacity-30">📋</div>
+                      <div className="text-slate-500 text-sm mb-4">暫無活動</div>
+                      <button 
+                        onClick={loadMyActivities}
+                        className="rounded-xl bg-slate-900 text-white px-4 h-9 text-sm hover:bg-slate-800"
+                      >
+                        重新載入
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="p-5 overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead className="text-left text-slate-500">
+                          <tr>
+                            <th className="py-2">課程</th>
+                            <th className="py-2">類型</th>
+                            <th className="py-2">標題</th>
+                            <th className="py-2">狀態</th>
+                            <th className="py-2 text-right">參與數</th>
+                            <th className="py-2">操作</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {myActivities.map((a) => (
+                            <tr key={a.id} className="border-t hover:bg-slate-50">
+                              <td className="py-3">
+                                <div className="font-medium text-slate-900">{a.courseCode}</div>
+                                <div className="text-xs text-slate-500">{a.courseName}</div>
+                              </td>
+                              <td className="py-3 whitespace-nowrap">
+                                <TypeBadge type={a.type} />
+                              </td>
+                              <td className="py-3 font-medium">{a.title}</td>
+                              <td className="py-3">
+                                <StateDot status={detectStatus(a)} />
+                              </td>
+                              <td className="py-3 text-right">{a.stats?.submissions || 0}</td>
+                              <td className="py-3">
+                                <button
+                                  onClick={() => { setActivity(a); setStatus(detectStatus(a)) }}
+                                  className="rounded-lg bg-slate-900 text-white px-3 py-1.5 text-xs hover:bg-slate-800"
+                                >
+                                  進入 →
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* History 视图 */}
+              {activeSidebar === "History" && (
+                <div className="rounded-2xl bg-white border">
+                  <div className="p-5 border-b">
+                    <div className="text-base font-semibold flex items-center gap-2">
+                      <Clock className="h-5 w-5" /> 歷史記錄
+                    </div>
+                    <div className="text-slate-500 text-sm">已結束的活動</div>
+                  </div>
+                  
+                  {activityHistory.length === 0 ? (
+                    <div className="p-12 text-center">
+                      <div className="text-3xl mb-2 opacity-30">📜</div>
+                      <div className="text-slate-500 text-sm">暫無歷史記錄</div>
+                    </div>
+                  ) : (
+                    <div className="p-5 overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead className="text-left text-slate-500">
+                          <tr>
+                            <th className="py-2">課程</th>
+                            <th className="py-2">類型</th>
+                            <th className="py-2">標題</th>
+                            <th className="py-2 text-right">參與數</th>
+                            <th className="py-2">操作</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {activityHistory.map((a) => (
+                            <tr key={a.id} className="border-t hover:bg-slate-50">
+                              <td className="py-3">
+                                <div className="font-medium text-slate-900">{a.courseCode}</div>
+                                <div className="text-xs text-slate-500">{a.courseName}</div>
+                              </td>
+                              <td className="py-3 whitespace-nowrap">
+                                <TypeBadge type={a.type} />
+                              </td>
+                              <td className="py-3 font-medium">{a.title}</td>
+                              <td className="py-3 text-right">{a.stats?.submissions || 0}</td>
+                              <td className="py-3">
+                                <button
+                                  onClick={() => { setActivity(a); setStatus(detectStatus(a)) }}
+                                  className="rounded-lg bg-slate-200 text-slate-700 px-3 py-1.5 text-xs hover:bg-slate-300"
+                                >
+                                  查看 →
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Settings 视图 */}
+              {activeSidebar === "Settings" && (
+                <div className="rounded-2xl bg-white border">
+                  <div className="p-5 border-b">
+                    <div className="text-base font-semibold flex items-center gap-2">
+                      <Settings className="h-5 w-5" /> 設置
+                    </div>
+                    <div className="text-slate-500 text-sm">個人偏好設置</div>
+                  </div>
+                  <div className="p-5">
+                    <div className="grid gap-4">
+                      <div className="flex items-center justify-between py-3 border-b">
+                        <div>
+                          <div className="font-medium text-slate-900">學生資訊</div>
+                          <div className="text-sm text-slate-500 mt-1">ID: U1234567</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between py-3 border-b">
+                        <div>
+                          <div className="font-medium text-slate-900">顯示語言</div>
+                          <div className="text-sm text-slate-500 mt-1">繁體中文</div>
+                        </div>
+                        <button className="rounded-lg border px-3 py-1.5 text-sm hover:bg-slate-50">
+                          更改
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-between py-3 border-b">
+                        <div>
+                          <div className="font-medium text-slate-900">通知設置</div>
+                          <div className="text-sm text-slate-500 mt-1">活動開始時接收通知</div>
+                        </div>
+                        <label className="inline-flex items-center cursor-pointer">
+                          <input type="checkbox" className="sr-only peer" defaultChecked />
+                          <div className="relative w-11 h-6 rounded-full ring-1 ring-slate-300 bg-slate-300 transition-colors peer-checked:bg-emerald-500 peer-checked:ring-emerald-500/50 after:content-[''] after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5" />
+                        </label>
+                      </div>
+                      <div className="pt-4">
+                        <button className="w-full rounded-xl bg-slate-900 text-white px-4 h-10 text-sm hover:bg-slate-800">
+                          保存設置
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {/* 活動參與界面 */}
+              <div className="col-span-12">
+                <button 
+                  onClick={() => {setActivity(null); setSelection(null); setTextValue('')}}
+                  className="rounded-xl border border-slate-300 px-4 h-9 text-sm font-medium text-slate-700 hover:bg-slate-100 mb-4"
+                >
+                  ← 返回課程列表
+                </button>
+              </div>
+
+              {/* 活動標題卡 */}
+              <div className="col-span-12 rounded-2xl bg-slate-900 border border-slate-800">
+                <div className="p-6">
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <div className="text-xl font-bold text-white mb-2">{activity.title}</div>
+                      <div className="text-sm text-slate-400 flex items-center gap-3">
+                        <span>類型：<TypeBadge type={activity.type} /></span>
+                        <span>代碼：<strong>{activity.code || activity.id}</strong></span>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-xs text-slate-400 mb-2 uppercase">狀態</div>
+                      <StateDot status={status} />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 活動內容 */}
+              <div className="col-span-12 md:col-span-8 rounded-2xl bg-white border">
+                <div className="p-5 border-b">
+                  <div className="text-base font-semibold">參與活動</div>
+                  <div className="text-slate-500 text-sm">請在下方完成互動內容</div>
+                </div>
+                <div className="p-5">
+                  {renderOptions()}
+                </div>
+              </div>
+
+              {/* 統計與提交 */}
+              <div className="col-span-12 md:col-span-4 grid gap-4">
+                <div className="rounded-2xl bg-white border">
+                  <div className="p-5">
+                    <div className="text-xs text-slate-500 mb-1">參與統計</div>
+                    <div className="text-3xl font-semibold mb-1">
+                      {(activity.stats && activity.stats.submissions) || 0}
+                    </div>
+                    <div className="text-xs text-slate-500">人次提交</div>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-white border">
+                  <div className="p-5">
+                    <div className="text-xs text-slate-500 mb-3">提交答案</div>
+                    <button 
+                      className={`w-full py-3 rounded-xl text-sm font-semibold transition-colors ${
+                        status===STATUS.ONGOING 
+                          ? 'bg-slate-900 text-white hover:bg-slate-800' 
+                          : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                      }`}
+                      onClick={submit} 
+                      disabled={status!==STATUS.ONGOING}
+                    >
+                      {status===STATUS.ONGOING ? '✓ 提交答案' : '活動未開放'}
+                    </button>
+                    {status !== STATUS.ONGOING && (
+                      <div className="mt-2 text-xs text-slate-500 text-center">
+                        {status === STATUS.NOT_STARTED ? '⏳ 等待老師開始活動' : '✓ 活動已結束'}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </main>
+      </div>
     </div>
   )
 }
