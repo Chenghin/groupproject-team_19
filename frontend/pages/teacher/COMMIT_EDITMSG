@@ -1,0 +1,24 @@
+
+# Please enter the commit message for your changes. Lines starting
+# with '#' will be ignored, and an empty message aborts the commit.
+#
+# On branch main
+# Your branch is up to date with 'origin/main'.
+#
+# Changes to be committed:
+#	modified:   backend/README.md
+#	new file:   backend/backend.log
+#	deleted:    backend/curl_examples.md
+#	modified:   backend/docker-compose.yml
+#	modified:   backend/index.js
+#	modified:   backend/package.json
+#	new file:   frontend/components/RealtimeAreaLite.js
+#	modified:   frontend/package.json
+#	modified:   frontend/pages/_app.js
+#	modified:   frontend/pages/teacher/dashboard.js
+#	new file:   frontend/pages/teacher/poll.js
+#	new file:   frontend/pages/teacher/quiz.js
+#	new file:   frontend/pages/teacher/shortanswer.js
+#	new file:   scripts/safe-sync.ps1
+#	new file:   scripts/sync-with-remote.ps1
+#
