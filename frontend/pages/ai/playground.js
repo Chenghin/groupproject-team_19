@@ -1,12 +1,15 @@
 // frontend/pages/ai/playground.js
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
+import axios from "axios"
 
 /*
   AI Playground - ChatGPT-like UI with Tool Switcher
   Tools: Transcription / Summarize / Q-Gen / Search / Chat
-  NOTE: This is front-end demo. Replace fake* functions with real API fetch calls.
+  Connected to real backend API endpoints
 */
+
+const API_BASE = 'http://localhost:4000';
 
 const TOOLS = [
   { id: "transcribe", label: "Transcription" },
@@ -46,8 +49,9 @@ function Message({ m }) {
 export default function AIPlayground() {
   const [tool, setTool] = useState("transcribe")
   const [fileName, setFileName] = useState("")
+  const [audioFile, setAudioFile] = useState(null)
   const [language, setLanguage] = useState("yue")
-  const [model, setModel] = useState("gpt-5-mini")
+  const [model, setModel] = useState("gpt-4o-mini")
   const [temp, setTemp] = useState(0.2)
   const [loading, setLoading] = useState(false)
 
@@ -70,42 +74,93 @@ export default function AIPlayground() {
     if (chatRef.current) chatRef.current.scrollTop = chatRef.current.scrollHeight
   }, [messages])
 
-  // ===== fake operations (demo). Replace with fetch('/api/...') calls =====
-  function fakeTranscribe() {
+  // ===== Real API operations =====
+  async function realTranscribe() {
+    if (!audioFile) {
+      alert('请先选择音频文件');
+      return;
+    }
+    
     setLoading(true)
     setTranscript("")
     setSummary("")
     setQuestions([])
     setSearchHits([])
-    setTimeout(() => {
-      const demo = language === "yue"
-        ? "示例轉錄（粵語）：大家好，今天我們討論 GenAI 在教學上的應用，主要有自動出題與答題分析。"
-        : language === "zh"
-          ? "示例转录（普通话）：大家好，今天我们讨论 GenAI 在教学上的应用，主要有自动出题与答题分析。"
-          : "Example transcript (EN): Hi everyone, today we discuss GenAI in teaching: auto questions and answer analysis."
-      setTranscript(demo)
-      setLoading(false)
-    }, 900)
+    
+    try {
+      const formData = new FormData();
+      formData.append('audio', audioFile);
+      
+      const res = await axios.post(`${API_BASE}/api/ai/transcribe`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      
+      setTranscript(res.data.text || res.data.text_en || '转录失败');
+    } catch (error) {
+      console.error(error);
+      alert('转录错误：' + (error.response?.data?.error || error.message));
+      setTranscript('转录失败，请检查后端服务');
+    } finally {
+      setLoading(false);
+    }
   }
 
-  function fakeSummarize() {
+  async function realSummarize() {
+    if (!transcript.trim()) {
+      alert('请先进行转录或输入文本');
+      return;
+    }
+    
     setLoading(true)
-    setTimeout(() => {
-      setSummary("示例摘要：讨论了 GenAI 在教学里的应用，包含自动出题与答题分析、模型偏差等注意点。")
-      setLoading(false)
-    }, 700)
+    try {
+      const res = await axios.post(`${API_BASE}/api/ai/chat`, {
+        messages: [
+          { role: 'system', content: '你是一位文本总结专家，擅长提取关键要点。' },
+          { role: 'user', content: `请将以下文本总结为简洁的要点：\n\n${transcript}` }
+        ],
+        temperature: temp
+      });
+      
+      setSummary(res.data.reply || '总结失败');
+    } catch (error) {
+      console.error(error);
+      alert('总结错误：' + (error.response?.data?.error || error.message));
+      setSummary('总结失败');
+    } finally {
+      setLoading(false);
+    }
   }
 
-  function fakeQGen() {
+  async function realQGen() {
+    if (!transcript.trim()) {
+      alert('请先进行转录或输入文本');
+      return;
+    }
+    
     setLoading(true)
     setQuestions([])
-    setTimeout(() => {
-      setQuestions([
-        { q: "什么是 GenAI 在教学中的应用？", a: "用于自动生成题目、错题强化练习、答题统计分析。" },
-        { q: "如何降低模型偏差？", a: "通过多样化训练数据与数据清洗减少偏差。" },
-      ])
-      setLoading(false)
-    }, 900)
+    try {
+      const res = await axios.post(`${API_BASE}/api/ai/chat`, {
+        messages: [
+          { role: 'system', content: '你是一位教育专家，擅长根据教学内容生成高质量的测验题目。' },
+          { role: 'user', content: `请根据以下内容生成5道选择题（包含问题和答案）：\n\n${transcript}\n\n请以JSON格式返回：[{"q":"问题","a":"答案"}]` }
+        ],
+        temperature: temp
+      });
+      
+      const reply = res.data.reply || '[]';
+      const jsonMatch = reply.match(/\[[\s\S]*\]/);
+      const parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : [];
+      setQuestions(parsed.length > 0 ? parsed : [
+        { q: "生成的题目", a: reply }
+      ]);
+    } catch (error) {
+      console.error(error);
+      alert('生成题目错误：' + (error.response?.data?.error || error.message));
+      setQuestions([]);
+    } finally {
+      setLoading(false);
+    }
   }
 
   function fakeSearch() {
@@ -119,32 +174,45 @@ export default function AIPlayground() {
     setSearchHits(idx === -1 ? [] : [{ context: transcript.slice(Math.max(0, idx - 20), Math.min(transcript.length, idx + q.length + 20)), idx }])
   }
 
-  // Chat send (simulate assistant reply)
-  function sendChat() {
+  // Chat send (real AI chat)
+  async function sendChat() {
     if (!input.trim()) return
     const userMsg = { role: "user", text: input.trim() }
     setMessages((s) => [...s, userMsg])
     setInput("")
-    // fake assistant reply
-    setTimeout(() => {
-      const reply = { role: "assistant", text: `（示例回覆）收到： "${userMsg.text.slice(0, 80)}" — 我可以把這段轉成要點、也可以生成題目。` }
-      setMessages((s) => [...s, reply])
-    }, 700)
+    
+    setLoading(true);
+    try {
+      const res = await axios.post(`${API_BASE}/api/ai/chat`, {
+        messages: messages.concat([userMsg]).map(m => ({ role: m.role, content: m.text })),
+        temperature: temp
+      });
+      
+      const reply = { role: "assistant", text: res.data.reply || '回复失败' };
+      setMessages((s) => [...s, reply]);
+    } catch (error) {
+      console.error(error);
+      const errorMsg = { role: "assistant", text: `错误：${error.response?.data?.error || error.message}` };
+      setMessages((s) => [...s, errorMsg]);
+    } finally {
+      setLoading(false);
+    }
   }
 
   // Tool-dependent "run" button
   function runToolAction() {
-    if (tool === "transcribe") fakeTranscribe()
-    else if (tool === "summarize") fakeSummarize()
-    else if (tool === "qgen") fakeQGen()
+    if (tool === "transcribe") realTranscribe()
+    else if (tool === "summarize") realSummarize()
+    else if (tool === "qgen") realQGen()
     else if (tool === "search") fakeSearch()
     else if (tool === "chat") sendChat()
   }
 
-  // file select (front-end only)
+  // file select
   function onFileChange(e) {
     const f = e.target.files && e.target.files[0]
     setFileName(f ? f.name : "")
+    setAudioFile(f || null)
   }
 
   return (
@@ -188,7 +256,7 @@ export default function AIPlayground() {
           <div style={{ marginTop: 12 }}>
             <label className="small">Model</label>
             <select value={model} onChange={(e)=>setModel(e.target.value)} style={{ marginTop: 8, width: "100%", padding: 8 }}>
-              <option value="gpt-5-mini">gpt-5-mini (demo)</option>
+              <option value="gpt-4o-mini">gpt-4o-mini (GitHub Models)</option>
               <option value="gpt-4o">gpt-4o</option>
             </select>
           </div>
@@ -199,21 +267,23 @@ export default function AIPlayground() {
           </div>
 
           <div style={{ marginTop: 12, display: "flex", gap: 10 }}>
-            <button className="btn primary" onClick={() => { setTool("transcribe"); fakeTranscribe(); }}>Upload & Transcribe</button>
-            <button className="btn" onClick={() => { setTranscript(""); setSummary(""); setQuestions([]); setSearchHits([]); setFileName(""); }}>Clear</button>
+            <button className="btn primary" onClick={() => { setTool("transcribe"); realTranscribe(); }} disabled={loading}>
+              {loading ? '处理中...' : 'Upload & Transcribe'}
+            </button>
+            <button className="btn" onClick={() => { setTranscript(""); setSummary(""); setQuestions([]); setSearchHits([]); setFileName(""); setAudioFile(null); }}>Clear</button>
           </div>
 
           <hr style={{ margin: "12px 0", borderColor: "var(--border)" }} />
 
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button className="btn" onClick={() => { setTool("summarize"); fakeSummarize(); }}>Summarize</button>
-            <button className="btn" onClick={() => { setTool("qgen"); fakeQGen(); }}>Generate Quiz</button>
+            <button className="btn" onClick={() => { setTool("summarize"); realSummarize(); }} disabled={loading}>Summarize</button>
+            <button className="btn" onClick={() => { setTool("qgen"); realQGen(); }} disabled={loading}>Generate Quiz</button>
             <button className="btn" onClick={() => { setTool("search"); }}>To Search</button>
             <button className="btn" onClick={() => setTool("chat")}>To Chat</button>
           </div>
 
           <div className="small" style={{ marginTop: 12 }}>
-            Tip: this is demo UI. Hook file upload to your backend (Whisper/your ASR), and hook the GenAI calls to your LLM endpoints.
+            Connected to real backend AI API (GitHub Models - gpt-4o-mini)
           </div>
         </aside>
 
@@ -238,7 +308,9 @@ export default function AIPlayground() {
 
               {/* Actions */}
               <div style={{ marginTop: 12, display: "flex", gap: 8 }}>
-                <button className="btn primary" onClick={() => { if(tool==="transcribe") fakeTranscribe(); else if(tool==="summarize") fakeSummarize(); else if(tool==="qgen") fakeQGen(); }}>Run</button>
+                <button className="btn primary" onClick={() => { if(tool==="transcribe") realTranscribe(); else if(tool==="summarize") realSummarize(); else if(tool==="qgen") realQGen(); }} disabled={loading}>
+                  {loading ? '处理中...' : 'Run'}
+                </button>
                 <button className="btn" onClick={() => { if(tool==="search") fakeSearch(); }}>Find</button>
                 <button className="btn" onClick={() => { navigator.clipboard?.writeText(transcript) }}>Copy</button>
               </div>

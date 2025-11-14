@@ -1,11 +1,12 @@
 // frontend/pages/teacher/dashboard.js
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useState, useEffect } from "react";
 import { useRouter } from 'next/router';
 import dynamic from "next/dynamic";
+import axios from "axios";
 import {
   LayoutDashboard, BarChart3, PlayCircle, StopCircle, Plus,
   MessageSquare, Search, Timer, Send, Puzzle, Cloud, ListChecks,
-  AlignLeft, Sparkles
+  AlignLeft, Sparkles, Wand2, FileText, TrendingUp
 } from "lucide-react";
 
 // 使用你已有的零依赖图表组件；如果改成 Recharts 版本，把路径换成 "../../components/RealtimeArea"
@@ -16,12 +17,13 @@ const trafficSeries = [
   { t: "09:00", responses: 10 },
   { t: "09:10", responses: 42 },
   { t: "09:20", responses: 68 },
-  { t: "09:30", responses: 54 },
+    { t: "09:30", responses: 54 },
   { t: "09:40", responses: 77 },
   { t: "09:50", responses: 120 },
 ];
 
-const activities = [
+// Mock 数据作为默认值
+const MOCK_ACTIVITIES = [
   { id: "A-1021", type: "Poll", title: "先验诊断：正则化偏好", state: "Closed", responses: 86, updated: "今天 09:52" },
   { id: "A-1022", type: "Quiz", title: "过拟合快问快答（10题）", state: "Live", responses: 61, updated: "09:55" },
   { id: "A-1023", type: "Word Cloud", title: "你对偏差-方差的困惑", state: "Draft", responses: 0, updated: "昨天 22:11" },
@@ -55,6 +57,75 @@ export default function TeacherDashboard() {
   const [live, setLive] = useState(false);
   const [code] = useState("LF3U9");
   const router = useRouter();
+  
+  // 活动列表状态 - 使用 Mock 数据作为初始值
+  const [activities, setActivities] = useState(MOCK_ACTIVITIES);
+  const [loadingActivities, setLoadingActivities] = useState(false);
+  
+  // AI 功能状态
+  const [showAIModal, setShowAIModal] = useState(false);
+  const [aiSource, setAiSource] = useState("");
+  const [aiType, setAiType] = useState("POLL");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiResult, setAiResult] = useState(null);
+  
+  // AI 分析和报告状态
+  const [showAnalysisModal, setShowAnalysisModal] = useState(false);
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [analysisResult, setAnalysisResult] = useState(null);
+  const [reportResult, setReportResult] = useState(null);
+  const [selectedActivity, setSelectedActivity] = useState(null);
+  const [analysisLoading, setAnalysisLoading] = useState(false);
+  const [reportLoading, setReportLoading] = useState(false);
+  
+  // 获取活动列表（可选，如果API可用）
+  const fetchActivities = async () => {
+    try {
+      setLoadingActivities(true);
+      // 使用不依赖 courses 表的 API
+      const res = await axios.get('http://localhost:4000/api/activities');
+      if (res.data && Array.isArray(res.data)) {
+        // 转换后端数据格式到前端格式
+        const formattedActivities = res.data.map(act => ({
+          id: act.id,
+          type: formatActivityType(act.type),
+          title: act.title,
+          state: act.live ? 'Live' : 'Draft',
+          responses: act.stats?.submissions || 0,
+          updated: new Date(act.created_at).toLocaleString('zh-CN', { 
+            month: 'numeric', 
+            day: 'numeric', 
+            hour: '2-digit', 
+            minute: '2-digit' 
+          })
+        }));
+        setActivities(formattedActivities);
+        console.log('成功加载活动列表:', formattedActivities.length);
+      }
+    } catch (error) {
+      console.error('获取活动列表失败，使用Mock数据:', error);
+      // 失败时保持 Mock 数据
+    } finally {
+      setLoadingActivities(false);
+    }
+  };
+  
+  // 类型映射函数
+  const formatActivityType = (type) => {
+    const typeMap = {
+      'POLL': 'Poll',
+      'QUIZ': 'Quiz',
+      'SHORT_ANSWER': 'Short Answer',
+      'WORDCLOUD': 'Word Cloud',
+      'MINIGAME': 'Mini-game'
+    };
+    return typeMap[type] || type;
+  };
+  
+  // 初始加载（不阻塞页面显示）
+  useEffect(() => {
+    fetchActivities();
+  }, []);
 
   const quickCreate = [
     { label: "新建 Poll", icon: Cloud, type: "Poll" },
@@ -70,6 +141,126 @@ export default function TeacherDashboard() {
     { title: "活跃学生", value: "63", desc: "过去 10 分钟" },
     { title: "响应中位时延", value: "2.4s", desc: "全部活动" },
   ]), []);
+  
+  // AI 生成活动
+  const handleAIGenerate = async () => {
+    if (!aiSource.trim()) {
+      alert('请输入文本或网页链接');
+      return;
+    }
+    
+    setAiLoading(true);
+    try {
+      const res = await axios.post('http://localhost:4000/api/ai/generate-activity', {
+        source: aiSource,
+        type: aiType,
+        courseContext: '互动系统设计课程'
+      });
+      
+      if (res.data.success) {
+        setAiResult(res.data.generated);
+      } else {
+        alert('AI生成失败');
+      }
+    } catch (error) {
+      console.error(error);
+      alert('AI服务错误：' + (error.response?.data?.error || error.message));
+    } finally {
+      setAiLoading(false);
+    }
+  };
+  
+  // 确认并创建活动
+  const handleConfirmAI = async () => {
+    if (!aiResult) return;
+    
+    try {
+      const res = await axios.post('http://localhost:4000/api/activities', {
+        title: aiResult.title,
+        type: aiType,
+        options: aiResult.options || [],
+        course_id: 'c1'
+      });
+      
+      // 创建成功，手动添加到列表顶部
+      if (res.data && res.data.id) {
+        const newActivity = {
+          id: res.data.id,
+          type: formatActivityType(aiType),
+          title: aiResult.title,
+          state: 'Draft',
+          responses: 0,
+          updated: '刚刚'
+        };
+        
+        // 添加到列表开头
+        setActivities(prev => [newActivity, ...prev]);
+      }
+      
+      alert('活动创建成功！');
+      setShowAIModal(false);
+      setAiResult(null);
+      setAiSource("");
+      
+      // 尝试刷新活动列表（不阻塞，如果成功会替换整个列表）
+      fetchActivities().catch(() => {
+        console.log('API刷新失败，已手动添加活动到列表');
+      });
+    } catch (error) {
+      alert('创建失败：' + (error.response?.data?.error || error.message));
+    }
+  };
+  
+  // AI 分析答案
+  const handleAnalyzeAnswers = async (activity) => {
+    setSelectedActivity(activity);
+    setShowAnalysisModal(true);
+    setAnalysisLoading(true);
+    setAnalysisResult(null);
+    
+    try {
+      const res = await axios.post('http://localhost:4000/api/ai/analyze-answers', {
+        activityId: activity.id
+      });
+      
+      if (res.data.success) {
+        setAnalysisResult(res.data.analysis);
+      } else {
+        alert('分析失败');
+      }
+    } catch (error) {
+      console.error(error);
+      alert('AI分析错误：' + (error.response?.data?.error || error.message));
+    } finally {
+      setAnalysisLoading(false);
+    }
+  };
+  
+  // AI 生成报告
+  const handleGenerateReport = async (activity, language = '中文') => {
+    setSelectedActivity(activity);
+    setShowReportModal(true);
+    setReportLoading(true);
+    setReportResult(null);
+    
+    try {
+      const res = await axios.post('http://localhost:4000/api/ai/generate-report', {
+        activityId: activity.id,
+        language: language
+      });
+      
+      if (res.data.success) {
+        setReportResult(res.data.report);
+      } else {
+        alert('报告生成失败');
+      }
+    } catch (error) {
+      console.error(error);
+      alert('报告生成错误：' + (error.response?.data?.error || error.message));
+    } finally {
+      setReportLoading(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -84,6 +275,12 @@ export default function TeacherDashboard() {
                 <input className="pl-8 w-full border rounded-xl h-9 px-3 text-sm" placeholder="搜索活动、班级或学生…" />
               </div>
             </div>
+            <button 
+              onClick={() => setShowAIModal(true)}
+              className="rounded-xl border border-slate-300 bg-white px-3 h-9 text-sm flex items-center gap-2 hover:bg-slate-50"
+            >
+              <Wand2 className="h-4 w-4" /> AI 创建
+            </button>
             <button className="rounded-xl border px-3 h-9 text-sm flex items-center gap-2">
               新建活动 <Plus className="h-4 w-4" />
             </button>
@@ -279,6 +476,7 @@ export default function TeacherDashboard() {
                     <th className="py-2">状态</th>
                     <th className="py-2 text-right">响应数</th>
                     <th className="py-2">更新时间</th>
+                    <th className="py-2 text-right">AI 操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -289,6 +487,24 @@ export default function TeacherDashboard() {
                       <td className="py-2"><StateDot state={a.state} /></td>
                       <td className="py-2 text-right">{a.responses}</td>
                       <td className="py-2 text-slate-500">{a.updated}</td>
+                      <td className="py-2 text-right">
+                        <div className="flex gap-2 justify-end">
+                          <button
+                            onClick={() => handleAnalyzeAnswers(a)}
+                            className="px-3 py-1 text-xs rounded-lg border border-slate-300 hover:bg-slate-50 flex items-center gap-1"
+                            title="AI 分析答案"
+                          >
+                            <TrendingUp className="h-3 w-3" /> 分析
+                          </button>
+                          <button
+                            onClick={() => handleGenerateReport(a)}
+                            className="px-3 py-1 text-xs rounded-lg border border-slate-300 hover:bg-slate-50 flex items-center gap-1"
+                            title="生成报告"
+                          >
+                            <FileText className="h-3 w-3" /> 报告
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -297,6 +513,217 @@ export default function TeacherDashboard() {
           </div>
         </main>
       </div>
+
+      {/* AI Answer Analysis Modal */}
+      {showAnalysisModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[80vh] overflow-y-auto shadow-2xl border border-slate-200">
+            <div className="p-6 border-b bg-slate-900">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                  <TrendingUp className="h-6 w-6" /> AI 答案分析结果
+                </h2>
+                <button onClick={() => setShowAnalysisModal(false)} className="text-slate-300 hover:text-white">
+                  <X className="h-6 w-6" />
+                </button>
+              </div>
+            </div>
+            <div className="p-6">
+              {analysisLoading ? (
+                <div className="text-center py-12 text-slate-500">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-slate-900 mx-auto mb-4"></div>
+                  <p>AI 正在分析答案...</p>
+                </div>
+              ) : analysisResult ? (
+                <div className="space-y-4">
+                  {analysisResult.clusters?.map((cluster, idx) => (
+                    <div key={idx} className="border border-slate-200 rounded-xl p-5 bg-slate-50">
+                      <div className="flex justify-between items-start mb-3">
+                        <h4 className="font-semibold text-slate-900 text-lg">{cluster.theme}</h4>
+                        <span className="px-3 py-1 bg-slate-200 text-slate-700 text-sm rounded-full">{cluster.count} 个回答</span>
+                      </div>
+                      <div className="space-y-2">
+                        {cluster.examples?.map((ex, i) => (
+                          <div key={i} className="pl-4 border-l-3 border-slate-300 text-sm text-slate-600 py-1">{ex}</div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-center py-12 text-slate-500">暂无分析结果</div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* AI Report Modal */}
+      {showReportModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[80vh] overflow-y-auto shadow-2xl border border-slate-200">
+            <div className="p-6 border-b bg-slate-900">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                  <FileText className="h-6 w-6" /> 活动报告
+                </h2>
+                <button onClick={() => setShowReportModal(false)} className="text-slate-300 hover:text-white">
+                  <X className="h-6 w-6" />
+                </button>
+              </div>
+            </div>
+            <div className="p-6">
+              {reportLoading ? (
+                <div className="text-center py-12 text-slate-500">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-slate-900 mx-auto mb-4"></div>
+                  <p>AI 正在生成报告...</p>
+                </div>
+              ) : reportResult ? (
+                <div className="prose prose-slate max-w-none">
+                  <pre className="whitespace-pre-wrap text-sm bg-slate-50 p-6 rounded-xl border border-slate-200 font-mono">{reportResult}</pre>
+                </div>
+              ) : (
+                <div className="text-center py-12 text-slate-500">暂无报告</div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* AI 生成活动弹窗 */}
+      {showAIModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-slate-200">
+            <div className="p-6 border-b bg-slate-900">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                  <Wand2 className="h-6 w-6" /> AI 智能创建活动
+                </h2>
+                <button 
+                  onClick={() => { setShowAIModal(false); setAiResult(null); }}
+                  className="text-white hover:bg-white/20 rounded-lg p-2"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            
+            <div className="p-6 space-y-4">
+              {!aiResult ? (
+                <>
+                  <div>
+                    <label className="block text-sm font-semibold mb-2">活动类型</label>
+                    <select 
+                      value={aiType} 
+                      onChange={(e) => setAiType(e.target.value)}
+                      className="w-full border rounded-lg px-3 py-2"
+                    >
+                      <option value="POLL">投票 (Poll)</option>
+                      <option value="QUIZ">测验 (Quiz)</option>
+                      <option value="SHORT_ANSWER">简答题 (Short Answer)</option>
+                      <option value="WORDCLOUD">词云 (Word Cloud)</option>
+                    </select>
+                  </div>
+                  
+                  <div>
+                    <label className="block text-sm font-semibold mb-2">
+                      输入课程材料（文本或网页链接）
+                    </label>
+                    <textarea
+                      value={aiSource}
+                      onChange={(e) => setAiSource(e.target.value)}
+                      placeholder="粘贴课程文本、教材内容或输入网页链接（如 https://...）&#10;&#10;示例：机器学习的三种主要类型包括监督学习、无监督学习和强化学习..."
+                      className="w-full border rounded-lg px-3 py-2 h-40 resize-none"
+                    />
+                  </div>
+                  
+                  <button
+                    onClick={handleAIGenerate}
+                    disabled={aiLoading}
+                    className="w-full bg-slate-900 text-white py-3 rounded-lg font-semibold hover:bg-slate-800 disabled:opacity-50 flex items-center justify-center gap-2"
+                  >
+                    {aiLoading ? (
+                      <>
+                        <div className="animate-spin h-5 w-5 border-2 border-white border-t-transparent rounded-full" />
+                        AI 生成中...
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-5 w-5" /> 生成活动内容
+                      </>
+                    )}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
+                    <div className="flex items-center gap-2 text-slate-800 font-semibold mb-2">
+                      <Sparkles className="h-5 w-5" /> AI 生成成功
+                    </div>
+                    <p className="text-sm text-slate-600">请检查并编辑以下内容，确认后即可创建活动</p>
+                  </div>
+                  
+                  <div>
+                    <label className="block text-sm font-semibold mb-2">活动标题</label>
+                    <input
+                      type="text"
+                      value={aiResult.title}
+                      onChange={(e) => setAiResult({...aiResult, title: e.target.value})}
+                      className="w-full border rounded-lg px-3 py-2"
+                    />
+                  </div>
+                  
+                  {aiResult.options && aiResult.options.length > 0 && (
+                    <div>
+                      <label className="block text-sm font-semibold mb-2">选项</label>
+                      {aiResult.options.map((opt, idx) => (
+                        <input
+                          key={idx}
+                          type="text"
+                          value={opt}
+                          onChange={(e) => {
+                            const newOpts = [...aiResult.options];
+                            newOpts[idx] = e.target.value;
+                            setAiResult({...aiResult, options: newOpts});
+                          }}
+                          className="w-full border rounded-lg px-3 py-2 mb-2"
+                          placeholder={`选项 ${idx + 1}`}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  
+                  {aiResult.description && (
+                    <div>
+                      <label className="block text-sm font-semibold mb-2">活动说明</label>
+                      <textarea
+                        value={aiResult.description}
+                        onChange={(e) => setAiResult({...aiResult, description: e.target.value})}
+                        className="w-full border rounded-lg px-3 py-2 h-24 resize-none"
+                      />
+                    </div>
+                  )}
+                  
+                  <div className="flex gap-3">
+                    <button
+                      onClick={() => setAiResult(null)}
+                      className="flex-1 border border-slate-300 py-2 rounded-lg font-semibold hover:bg-slate-50"
+                    >
+                      重新生成
+                    </button>
+                    <button
+                      onClick={handleConfirmAI}
+                      className="flex-1 bg-slate-900 text-white py-2 rounded-lg font-semibold hover:bg-slate-800"
+                    >
+                      确认创建活动
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <footer className="mx-auto max-w-7xl px-4 py-6 text-xs text-slate-500">
         参考信息架构：Overview / 五类互动（Poll, Quiz, Word Cloud, Short Answer, Mini-game）/ Analytics / Settings
