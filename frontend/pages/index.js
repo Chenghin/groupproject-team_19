@@ -31,6 +31,7 @@ function RightColumn() {
         <div style={{ marginTop: 12, display: "flex", gap: 8, flexWrap: "wrap" }}>
           <Link href="/reports" className="btn">Reports</Link>
           <Link href="/ai/playground" className="btn">AI</Link>
+          <Link href="/admin/login" className="btn">Admin</Link>
         </div>
 
         <div style={{ marginTop: 14 }}>

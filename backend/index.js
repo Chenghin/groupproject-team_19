@@ -6,6 +6,7 @@
 
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const Fastify = require('fastify');
 const cors = require('@fastify/cors');
 const staticPlugin = require('@fastify/static');
@@ -78,7 +79,43 @@ CREATE TABLE IF NOT EXISTS submissions (
   payload TEXT,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  username TEXT UNIQUE,
+  password TEXT,
+  role TEXT DEFAULT 'student',
+  status TEXT DEFAULT 'active',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS system_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
 `);
+
+// 初始化管理员账户和系统设置（如果不存在）
+try {
+  const adminExists = db.prepare('SELECT * FROM users WHERE username = ?').get('admin');
+  if (!adminExists) {
+    db.prepare('INSERT INTO users (id, username, password, role) VALUES (?, ?, ?, ?)').run(
+      'admin1',
+      'admin',
+      'admin123', // 生产环境应使用加密密码
+      'admin'
+    );
+  }
+  
+  const githubTokenExists = db.prepare('SELECT * FROM system_settings WHERE key = ?').get('github_token');
+  if (!githubTokenExists) {
+    db.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)').run(
+      'github_token',
+      process.env.GITHUB_TOKEN || ''
+    );
+  }
+} catch (err) {
+  console.log('Admin initialization skipped:', err.message);
+}
 
 // --- Fastify app ---
 const app = Fastify({ logger: true });
@@ -561,6 +598,480 @@ ${Object.entries(optionCounts).map(([opt, count]) => `- ${opt}: ${count}次`).jo
   } catch (err) {
     request.log.error(err);
     return reply.code(500).send({ error: '报告生成失败', detail: err.message });
+  }
+});
+
+// ===== 管理员功能 API =====
+
+// 1. 管理员登录
+app.post('/api/admin/login', async (request, reply) => {
+  try {
+    const { username, password } = request.body;
+    
+    if (!username || !password) {
+      return reply.code(400).send({ error: '用户名和密码不能为空' });
+    }
+    
+    const user = db.prepare('SELECT * FROM users WHERE username = ? AND role = ?').get(username, 'admin');
+    
+    if (!user || user.password !== password) {
+      return reply.code(401).send({ error: '用户名或密码错误' });
+    }
+    
+    if (user.status !== 'active') {
+      return reply.code(403).send({ error: '账户已被禁用' });
+    }
+    
+    // 简单的 session token（生产环境应使用 JWT）
+    const token = Buffer.from(`${username}:${Date.now()}`).toString('base64');
+    
+    return reply.send({
+      success: true,
+      token,
+      user: {
+        id: user.id,
+        username: user.username,
+        role: user.role
+      }
+    });
+  } catch (err) {
+    request.log.error(err);
+    return reply.code(500).send({ error: '登录失败', detail: err.message });
+  }
+});
+
+// 2. 获取系统统计信息
+app.get('/api/admin/stats', async (request, reply) => {
+  try {
+    // 验证管理员权限（简化版，生产环境应验证 token）
+    const auth = request.headers.authorization;
+    if (!auth || !auth.startsWith('Bearer ')) {
+      return reply.code(401).send({ error: '未授权' });
+    }
+    
+    // 统计课程数量（从 activities 的 course_id 去重）
+    const courses = db.prepare(`
+      SELECT COUNT(DISTINCT course_id) as count 
+      FROM activities 
+      WHERE course_id IS NOT NULL
+    `).get();
+    
+    // 活跃用户数（从 submissions 的 student_id 去重）
+    const activeUsers = db.prepare(`
+      SELECT COUNT(DISTINCT student_id) as count 
+      FROM submissions
+    `).get();
+    
+    // 活动统计
+    const totalActivities = db.prepare('SELECT COUNT(*) as count FROM activities').get();
+    const liveActivities = db.prepare('SELECT COUNT(*) as count FROM activities WHERE live = 1').get();
+    
+    // 提交统计
+    const totalSubmissions = db.prepare('SELECT COUNT(*) as count FROM submissions').get();
+    
+    // 最近24小时活动
+    const recentSubmissions = db.prepare(`
+      SELECT COUNT(*) as count 
+      FROM submissions 
+      WHERE created_at >= datetime('now', '-1 day')
+    `).get();
+    
+    // 学校分布
+    const schoolStats = db.prepare(`
+      SELECT school, COUNT(*) as count 
+      FROM submissions 
+      GROUP BY school
+    `).all();
+    
+    // 活动类型分布
+    const activityTypes = db.prepare(`
+      SELECT type, COUNT(*) as count 
+      FROM activities 
+      GROUP BY type
+    `).all();
+    
+    return reply.send({
+      success: true,
+      stats: {
+        courses: courses.count || 0,
+        activeUsers: activeUsers.count || 0,
+        totalActivities: totalActivities.count || 0,
+        liveActivities: liveActivities.count || 0,
+        totalSubmissions: totalSubmissions.count || 0,
+        recentSubmissions: recentSubmissions.count || 0,
+        schoolDistribution: schoolStats,
+        activityTypes: activityTypes
+      }
+    });
+  } catch (err) {
+    request.log.error(err);
+    return reply.code(500).send({ error: '获取统计失败', detail: err.message });
+  }
+});
+
+// 3. 用户管理 - 获取用户列表
+app.get('/api/admin/users', async (request, reply) => {
+  try {
+    const auth = request.headers.authorization;
+    if (!auth || !auth.startsWith('Bearer ')) {
+      return reply.code(401).send({ error: '未授权' });
+    }
+    
+    const users = db.prepare(`
+      SELECT id, username, role, status, created_at 
+      FROM users 
+      ORDER BY created_at DESC
+    `).all();
+    
+    return reply.send({ success: true, users });
+  } catch (err) {
+    request.log.error(err);
+    return reply.code(500).send({ error: '获取用户列表失败', detail: err.message });
+  }
+});
+
+// 4. 用户管理 - 添加用户
+app.post('/api/admin/users', async (request, reply) => {
+  try {
+    const auth = request.headers.authorization;
+    if (!auth || !auth.startsWith('Bearer ')) {
+      return reply.code(401).send({ error: '未授权' });
+    }
+    
+    const { username, password, role = 'user' } = request.body;
+    
+    if (!username || !password) {
+      return reply.code(400).send({ error: '用户名和密码不能为空' });
+    }
+    
+    // 检查用户名是否已存在
+    const existing = db.prepare('SELECT id FROM users WHERE username = ?').get(username);
+    if (existing) {
+      return reply.code(400).send({ error: '用户名已存在' });
+    }
+    
+    const hashedPassword = crypto.createHash('sha256').update(password).digest('hex');
+    const result = db.prepare(`
+      INSERT INTO users (username, password, role, status, created_at) 
+      VALUES (?, ?, ?, 'active', datetime('now'))
+    `).run(username, hashedPassword, role);
+    
+    return reply.send({ success: true, userId: result.lastInsertRowid });
+  } catch (err) {
+    request.log.error(err);
+    return reply.code(500).send({ error: '添加用户失败', detail: err.message });
+  }
+});
+
+// 5. 用户管理 - 更新用户
+app.put('/api/admin/users/:id', async (request, reply) => {
+  try {
+    const auth = request.headers.authorization;
+    if (!auth || !auth.startsWith('Bearer ')) {
+      return reply.code(401).send({ error: '未授权' });
+    }
+    
+    const { id } = request.params;
+    const { password, role } = request.body;
+    
+    // 更新密码（如果提供）
+    if (password) {
+      const hashedPassword = crypto.createHash('sha256').update(password).digest('hex');
+      db.prepare('UPDATE users SET password = ? WHERE id = ?').run(hashedPassword, id);
+    }
+    
+    // 更新角色（如果提供）
+    if (role) {
+      db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, id);
+    }
+    
+    return reply.send({ success: true });
+  } catch (err) {
+    request.log.error(err);
+    return reply.code(500).send({ error: '更新用户失败', detail: err.message });
+  }
+});
+
+// 6. 用户管理 - 更新用户状态（封禁/激活）
+app.patch('/api/admin/users/:id/status', async (request, reply) => {
+  try {
+    const auth = request.headers.authorization;
+    if (!auth || !auth.startsWith('Bearer ')) {
+      return reply.code(401).send({ error: '未授权' });
+    }
+    
+    const { id } = request.params;
+    const { status } = request.body;
+    
+    if (!['active', 'banned'].includes(status)) {
+      return reply.code(400).send({ error: '无效的状态值' });
+    }
+    
+    const result = db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, id);
+    
+    if (result.changes === 0) {
+      return reply.code(404).send({ error: '用户不存在' });
+    }
+    
+    return reply.send({ success: true, message: '用户状态已更新' });
+  } catch (err) {
+    request.log.error(err);
+    return reply.code(500).send({ error: '更新用户状态失败', detail: err.message });
+  }
+});
+
+// 7. 用户管理 - 删除用户
+app.delete('/api/admin/users/:id', async (request, reply) => {
+  try {
+    const auth = request.headers.authorization;
+    if (!auth || !auth.startsWith('Bearer ')) {
+      return reply.code(401).send({ error: '未授权' });
+    }
+    
+    const { id } = request.params;
+    
+    // 防止删除管理员账户
+    const user = db.prepare('SELECT role FROM users WHERE id = ?').get(id);
+    if (user && user.role === 'admin') {
+      return reply.code(400).send({ error: '不能删除管理员账户' });
+    }
+    
+    const result = db.prepare('DELETE FROM users WHERE id = ?').run(id);
+    
+    if (result.changes === 0) {
+      return reply.code(404).send({ error: '用户不存在' });
+    }
+    
+    return reply.send({ success: true, message: '用户已删除' });
+  } catch (err) {
+    request.log.error(err);
+    return reply.code(500).send({ error: '删除用户失败', detail: err.message });
+  }
+});
+
+// 8. 课程管理 - 获取课程列表（从 activities 的 course_id 提取）
+app.get('/api/admin/courses', async (request, reply) => {
+  try {
+    const auth = request.headers.authorization;
+    if (!auth || !auth.startsWith('Bearer ')) {
+      return reply.code(401).send({ error: '未授权' });
+    }
+    
+    // 从 activities 表中提取不重复的 course_id
+    const courses = db.prepare(`
+      SELECT 
+        course_id as id, 
+        course_id as name,
+        '' as description,
+        COUNT(*) as activity_count
+      FROM activities
+      WHERE course_id IS NOT NULL
+      GROUP BY course_id
+      ORDER BY course_id
+    `).all();
+    
+    return reply.send({ success: true, courses });
+  } catch (err) {
+    request.log.error(err);
+    return reply.code(500).send({ error: '获取课程列表失败', detail: err.message });
+  }
+});
+
+// 9. 课程管理 - 添加课程（通过创建活动来添加课程）
+app.post('/api/admin/courses', async (request, reply) => {
+  try {
+    const auth = request.headers.authorization;
+    if (!auth || !auth.startsWith('Bearer ')) {
+      return reply.code(401).send({ error: '未授权' });
+    }
+    
+    const { id, name } = request.body;
+    
+    if (!id || !name) {
+      return reply.code(400).send({ error: '课程ID和名称不能为空' });
+    }
+    
+    // 检查课程是否已存在
+    const existing = db.prepare('SELECT course_id FROM activities WHERE course_id = ? LIMIT 1').get(id);
+    if (existing) {
+      return reply.code(400).send({ error: '课程已存在' });
+    }
+    
+    // 创建一个示例活动来代表这个课程
+    const activityId = crypto.randomBytes(4).toString('hex');
+    const code = Math.random().toString(36).substring(2, 7).toUpperCase();
+    
+    db.prepare(`
+      INSERT INTO activities (id, code, title, type, course_id, created_at) 
+      VALUES (?, ?, ?, 'POLL', ?, datetime('now'))
+    `).run(activityId, code, `${name} - 课程占位活动`, id);
+    
+    return reply.send({ success: true, courseId: id });
+  } catch (err) {
+    request.log.error(err);
+    return reply.code(500).send({ error: '添加课程失败', detail: err.message });
+  }
+});
+
+// 10. 课程管理 - 更新课程（更新该课程下所有活动的 course_id）
+app.put('/api/admin/courses/:id', async (request, reply) => {
+  try {
+    const auth = request.headers.authorization;
+    if (!auth || !auth.startsWith('Bearer ')) {
+      return reply.code(401).send({ error: '未授权' });
+    }
+    
+    const { id } = request.params;
+    const { name } = request.body;
+    
+    // 更新该课程下第一个活动的标题（作为课程名称的标识）
+    const result = db.prepare(`
+      UPDATE activities 
+      SET title = ? 
+      WHERE id = (SELECT id FROM activities WHERE course_id = ? LIMIT 1)
+    `).run(`${name} - 课程占位活动`, id);
+    
+    return reply.send({ success: true });
+  } catch (err) {
+    request.log.error(err);
+    return reply.code(500).send({ error: '更新课程失败', detail: err.message });
+  }
+});
+
+// 11. 课程管理 - 删除课程（删除该课程下所有活动）
+app.delete('/api/admin/courses/:id', async (request, reply) => {
+  try {
+    const auth = request.headers.authorization;
+    if (!auth || !auth.startsWith('Bearer ')) {
+      return reply.code(401).send({ error: '未授权' });
+    }
+    
+    const { id } = request.params;
+    
+    // 删除该课程下所有活动的提交
+    db.prepare(`
+      DELETE FROM submissions 
+      WHERE activity_id IN (SELECT id FROM activities WHERE course_id = ?)
+    `).run(id);
+    
+    // 删除该课程下所有活动
+    const result = db.prepare('DELETE FROM activities WHERE course_id = ?').run(id);
+    
+    if (result.changes === 0) {
+      return reply.code(404).send({ error: '课程不存在' });
+    }
+    
+    return reply.send({ success: true, message: '课程及其活动已删除' });
+  } catch (err) {
+    request.log.error(err);
+    return reply.code(500).send({ error: '删除课程失败', detail: err.message });
+  }
+});
+
+// 12. 活动管理 - 获取活动列表
+app.get('/api/admin/activities', async (request, reply) => {
+  try {
+    const auth = request.headers.authorization;
+    if (!auth || !auth.startsWith('Bearer ')) {
+      return reply.code(401).send({ error: '未授权' });
+    }
+    
+    const activities = db.prepare(`
+      SELECT 
+        a.*,
+        COUNT(s.id) as submission_count
+      FROM activities a
+      LEFT JOIN submissions s ON a.id = s.activity_id
+      GROUP BY a.id
+      ORDER BY a.created_at DESC
+    `).all();
+    
+    return reply.send({ success: true, activities });
+  } catch (err) {
+    request.log.error(err);
+    return reply.code(500).send({ error: '获取活动列表失败', detail: err.message });
+  }
+});
+
+// 13. 活动管理 - 删除活动
+app.delete('/api/admin/activities/:id', async (request, reply) => {
+  try {
+    const auth = request.headers.authorization;
+    if (!auth || !auth.startsWith('Bearer ')) {
+      return reply.code(401).send({ error: '未授权' });
+    }
+    
+    const { id } = request.params;
+    
+    // 删除活动的所有提交
+    db.prepare('DELETE FROM submissions WHERE activity_id = ?').run(id);
+    
+    // 删除活动
+    const result = db.prepare('DELETE FROM activities WHERE id = ?').run(id);
+    
+    if (result.changes === 0) {
+      return reply.code(404).send({ error: '活动不存在' });
+    }
+    
+    return reply.send({ success: true, message: '活动及其提交已删除' });
+  } catch (err) {
+    request.log.error(err);
+    return reply.code(500).send({ error: '删除活动失败', detail: err.message });
+  }
+});
+
+// 14. 系统设置 - 获取所有设置
+app.get('/api/admin/settings', async (request, reply) => {
+  try {
+    const auth = request.headers.authorization;
+    if (!auth || !auth.startsWith('Bearer ')) {
+      return reply.code(401).send({ error: '未授权' });
+    }
+    
+    const settings = db.prepare('SELECT key, value FROM system_settings').all();
+    const settingsObj = {};
+    settings.forEach(s => {
+      settingsObj[s.key] = s.value;
+    });
+    
+    return reply.send({ success: true, settings: settingsObj });
+  } catch (err) {
+    request.log.error(err);
+    return reply.code(500).send({ error: '获取设置失败', detail: err.message });
+  }
+});
+
+// 6. 系统设置 - 更新设置
+app.put('/api/admin/settings', async (request, reply) => {
+  try {
+    const auth = request.headers.authorization;
+    if (!auth || !auth.startsWith('Bearer ')) {
+      return reply.code(401).send({ error: '未授权' });
+    }
+    
+    const { key, value } = request.body;
+    
+    if (!key) {
+      return reply.code(400).send({ error: '缺少 key 参数' });
+    }
+    
+    const existing = db.prepare('SELECT * FROM system_settings WHERE key = ?').get(key);
+    
+    if (existing) {
+      db.prepare('UPDATE system_settings SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ?').run(value, key);
+    } else {
+      db.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)').run(key, value);
+    }
+    
+    // 如果更新的是 github_token，同步到环境变量
+    if (key === 'github_token') {
+      process.env.GITHUB_TOKEN = value;
+    }
+    
+    return reply.send({ success: true, message: '设置已更新' });
+  } catch (err) {
+    request.log.error(err);
+    return reply.code(500).send({ error: '更新设置失败', detail: err.message });
   }
 });
 
